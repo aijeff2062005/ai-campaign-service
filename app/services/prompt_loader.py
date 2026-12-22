@@ -1,0 +1,74 @@
+from functools import lru_cache
+from pathlib import Path
+
+PROMPT_DIR = Path(__file__).resolve().parents[2] / "prompts"
+PROMPT_FILES = {
+    "email": "EMAIL_CONTENT_PROMPT.md",
+    "brochure": "BROCHURE_CONTENT_PROMPT.md",
+    "leaflet": "LEAFLET_CONTENT_PROMPT.md",
+}
+DESIGN_PROMPT_FILES = {
+    "email": "EMAIL_DESIGN_PROMPT.md",
+    "brochure": "BROCHURE_DESIGN_PROMPT.md",
+    "leaflet": "LEAFLET_DESIGN_PROMPT.md",
+}
+DESIGN_KNOWLEDGE_FILES = (
+    "BRAND_DESIGN_KNOWLEDGE.md",
+    "GRAPHIC_DESIGN_KNOWLEDGE.md",
+    "EDUCATION_DESIGN_KNOWLEDGE.md",
+    "PRINT_AND_EMAIL_RULES.md",
+)
+FORMAT_DESIGN_KNOWLEDGE_FILES = {
+    "email": "EMAIL_MARKETING_DESIGN_KNOWLEDGE.md",
+    "brochure": "BROCHURE_DESIGN_KNOWLEDGE.md",
+    "leaflet": "LEAFLET_DESIGN_KNOWLEDGE.md",
+}
+VISUAL_REVIEW_PROMPT_FILE = "VISUAL_QUALITY_REVIEW_PROMPT.md"
+
+
+@lru_cache(maxsize=3)
+def load_content_prompt(content_type: str) -> str:
+    filename = PROMPT_FILES.get(content_type)
+    if filename is None:
+        raise ValueError(f"Unsupported content type: {content_type}")
+    prompt_path = PROMPT_DIR / filename
+    if not prompt_path.is_file():
+        raise RuntimeError(f"Prompt file not found: {prompt_path}")
+    prompt = prompt_path.read_text(encoding="utf-8").strip()
+    if not prompt:
+        raise RuntimeError(f"Prompt file is empty: {prompt_path}")
+    return prompt
+
+
+@lru_cache(maxsize=3)
+def load_design_prompt(format: str) -> str:
+    filename = DESIGN_PROMPT_FILES.get(format)
+    format_knowledge = FORMAT_DESIGN_KNOWLEDGE_FILES.get(format)
+    if filename is None or format_knowledge is None:
+        raise ValueError(f"Unsupported design format: {format}")
+    prompt_paths = [
+        *(PROMPT_DIR / name for name in DESIGN_KNOWLEDGE_FILES),
+        PROMPT_DIR / format_knowledge,
+        PROMPT_DIR / filename,
+    ]
+    prompts = []
+    for prompt_path in prompt_paths:
+        if not prompt_path.is_file():
+            raise RuntimeError(f"Design knowledge file not found: {prompt_path}")
+        prompt = prompt_path.read_text(encoding="utf-8").strip()
+        if not prompt:
+            raise RuntimeError(f"Design knowledge file is empty: {prompt_path}")
+        prompts.append(prompt)
+    return "\n\n".join(prompts)
+
+
+@lru_cache(maxsize=1)
+def load_visual_review_prompt() -> str:
+    prompt_path = PROMPT_DIR / VISUAL_REVIEW_PROMPT_FILE
+    if not prompt_path.is_file():
+        raise RuntimeError(f"Visual review prompt not found: {prompt_path}")
+    prompt = prompt_path.read_text(encoding="utf-8").strip()
+    if not prompt:
+        raise RuntimeError(f"Visual review prompt is empty: {prompt_path}")
+    return prompt
+

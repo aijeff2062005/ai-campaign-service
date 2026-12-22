@@ -1,0 +1,60 @@
+from typing import Any
+
+import httpx
+
+from app.core.config import settings
+from app.providers.base import ContentProvider
+from app.schemas.design import VisualReviewRequest, VisualReviewResult
+from app.services.prompt_loader import load_visual_review_prompt
+
+
+def _strip_toolbar_for_capture(html: str) -> str:
+    """Hide the screen preview toolbar so visual QA inspects only the rendered artifact."""
+    hide_css = "<style>.preview-toolbar{display:none!important;}.preview-shell{padding:12px!important;}</style>"
+    if "</head>" in html:
+        return html.replace("</head>", f"{hide_css}</head>", 1)
+    return hide_css + html
+
+
+async def capture_preview(html: str) -> bytes:
+    """Render the saved draft as a clean PNG using the same Chromium engine."""
+    clean_html = _strip_toolbar_for_capture(html)
+    async with httpx.AsyncClient(timeout=60) as client:
+        response = await client.post(
+            f"{settings.gotenberg_base_url}/forms/chromium/screenshot/html",
+            files={"files": ("index.html", clean_html.encode("utf-8"), "text/html")},
+            data={
+                "format": "png",
+                "width": "1280",
+                "height": "1600",
+                "waitDelay": "1s",
+            },
+        )
+        response.raise_for_status()
+    if not response.content.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("Chromium screenshot response was not a PNG")
+    return response.content
+
+
+async def review_preview(
+    provider: ContentProvider,
+    *,
+    format: str,
+    content: dict[str, Any],
+    design_summary: str,
+    design_notes: str | None,
+    attempt: int,
+    html: str,
+) -> VisualReviewResult:
+    screenshot = await capture_preview(html)
+    request = VisualReviewRequest(
+        format=format,  # type: ignore[arg-type]
+        content_summary=str(content)[:2400],
+        design_summary=design_summary,
+        design_notes=design_notes,
+        attempt=attempt,
+    )
+    raw = await provider.review_visual(
+        load_visual_review_prompt(), request, screenshot
+    )
+    return VisualReviewResult.model_validate(raw)

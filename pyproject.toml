@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gdu-ai-campaign-service"
+version = "0.2.0"
+description = "AI campaign content and education design drafting API for Smart CRM integration"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "httpx>=0.28",
+    "python-dotenv>=1.0",
+    "uvicorn[standard]>=0.34",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+

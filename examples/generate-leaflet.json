@@ -1,0 +1,15 @@
+{
+  "purpose": "Open Day",
+  "audience": "Học sinh lớp 12",
+  "tone": "Gần gũi",
+  "industry": "Công nghệ thông tin",
+  "emphasis": "Học thử cùng giảng viên",
+  "facts": {
+    "Ngày": "17/01/2027",
+    "Giờ": "08:00 đến 16:00",
+    "Địa điểm": "Sân trường, cơ sở chính"
+  },
+  "prohibited_terms": [],
+  "template_slots": ["front", "back"],
+  "language": "vi"
+}

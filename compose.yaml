@@ -1,0 +1,35 @@
+services:
+  ai-campaign-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: gdu-ai-campaign-service
+    env_file:
+      - .env
+    environment:
+      ARTIFACT_DB_PATH: ${ARTIFACT_DB_PATH:-/data/ai_campaign_artifacts.sqlite3}
+      GOTENBERG_BASE_URL: ${GOTENBERG_BASE_URL:-http://gotenberg:3000}
+    volumes:
+      - ai-campaign-data:/data
+    depends_on:
+      - gotenberg
+    ports:
+      - "${AI_SERVICE_BIND_HOST:-127.0.0.1}:${AI_SERVICE_PORT:-8000}:8000"
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+  gotenberg:
+    image: gotenberg/gotenberg:9
+    container_name: gdu-ai-campaign-pdf-renderer
+    restart: unless-stopped
+
+volumes:
+  ai-campaign-data:

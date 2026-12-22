@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Preview email Open Day — GDU AI Campaign</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: Arial, Helvetica, sans-serif;
+      color: #172b4d;
+      background: #eef2f8;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 32px 16px; }
+    .page { width: min(100%, 760px); margin: 0 auto; }
+    .note {
+      margin: 0 0 18px;
+      padding: 13px 16px;
+      border: 1px solid #c9d8f3;
+      border-radius: 10px;
+      background: #f7faff;
+      color: #3b5376;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .mail-shell {
+      overflow: hidden;
+      border: 1px solid #dbe2ed;
+      border-radius: 14px;
+      background: #fff;
+      box-shadow: 0 12px 34px rgba(26, 52, 91, .10);
+    }
+    .mail-meta { padding: 20px 26px; border-bottom: 1px solid #e7ebf2; }
+    .meta-label { margin-bottom: 5px; color: #72809a; font-size: 12px; }
+    .subject { margin: 0; color: #172b4d; font-size: 16px; font-weight: 700; line-height: 1.45; }
+    .preheader { margin: 6px 0 0; color: #60708c; font-size: 13px; line-height: 1.5; }
+    .email { width: min(100%, 620px); margin: 26px auto; padding: 0 26px; }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 0 18px;
+      border-bottom: 3px solid #e5b94f;
+    }
+    .crest {
+      display: grid;
+      width: 48px;
+      height: 48px;
+      place-items: center;
+      border: 2px solid #d8ad43;
+      border-radius: 50%;
+      color: #1b3f78;
+      font-size: 24px;
+    }
+    .brand-name { color: #1d427d; font-size: 16px; font-weight: 700; letter-spacing: .03em; }
+    .brand-sub { margin-top: 2px; color: #a9822a; font-size: 11px; letter-spacing: .08em; }
+    h1 { margin: 26px 0 16px; color: #1d4b91; font-size: 27px; line-height: 1.25; }
+    p { color: #273b5b; font-size: 15px; line-height: 1.75; }
+    .greeting { margin-top: 22px; }
+    .details {
+      margin: 22px 0 25px;
+      padding: 4px 16px;
+      border-left: 3px solid #e5b94f;
+      border-radius: 0 8px 8px 0;
+      background: #f6f8fc;
+    }
+    .detail { padding: 11px 0; border-bottom: 1px solid #e1e7f0; color: #273b5b; font-size: 14px; line-height: 1.5; }
+    .detail:last-child { border-bottom: 0; }
+    .cta-wrap { margin: 28px 0; text-align: center; }
+    .cta {
+      display: inline-block;
+      padding: 14px 24px;
+      border-radius: 6px;
+      background: #1d4b91;
+      color: #fff;
+      font-size: 15px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .closing { margin-top: 25px; }
+    .footer {
+      padding: 18px 26px 22px;
+      background: #f3f5f8;
+      color: #6e7c91;
+      font-size: 12px;
+      line-height: 1.6;
+      text-align: center;
+    }
+    .footer a { color: #24599e; }
+    .alternates { margin-top: 18px; color: #60708c; font-size: 12px; line-height: 1.6; }
+    .alternates strong { color: #3b4d68; }
+    @media (max-width: 520px) {
+      body { padding: 16px 10px; }
+      .mail-meta { padding: 17px 18px; }
+      .email { margin: 20px auto; padding: 0 18px; }
+      h1 { font-size: 23px; }
+      .footer { padding-right: 18px; padding-left: 18px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <p class="note"><strong>Bản xem trước:</strong> nội dung do AI gợi ý, cần nhân viên kiểm tra và chỉnh sửa trước khi gửi. Logo thật và đường dẫn đăng ký sẽ lấy từ template/CRM.</p>
+    <section class="mail-shell" aria-label="Email preview">
+      <header class="mail-meta">
+        <div class="meta-label">Tiêu đề đang xem · Tiêu đề A</div>
+        <p class="subject">Trải nghiệm học thử Công nghệ thông tin tại Open Day Đại học Gia Định</p>
+        <p class="preheader">Cơ hội học thử trực tiếp cùng giảng viên ngành Công nghệ thông tin vào ngày 17/01/2027.</p>
+      </header>
+      <article class="email">
+        <div class="brand">
+          <div class="crest" aria-hidden="true">G</div>
+          <div>
+            <div class="brand-name">ĐẠI HỌC GIA ĐỊNH</div>
+            <div class="brand-sub">GIA DINH UNIVERSITY</div>
+          </div>
+        </div>
+        <p class="greeting">Chào các bạn học sinh lớp 12,</p>
+        <h1>Ngày hội Open Day - Trải nghiệm thực tế ngành Công nghệ thông tin</h1>
+        <p>Kỳ tuyển sinh đại học đang đến gần và đây là thời điểm quan trọng để bạn định hướng con đường tương lai. Đại học Gia Định thân mời bạn đến với Ngày hội Open Day để trực tiếp tìm hiểu môi trường học tập và trải nghiệm hoạt động học thử cùng giảng viên ngành Công nghệ thông tin.</p>
+        <section class="details" aria-label="Thông tin sự kiện">
+          <div class="detail"><strong>Thời gian:</strong> 08:00 đến 16:00, ngày 17/01/2027</div>
+          <div class="detail"><strong>Địa điểm:</strong> Sân trường, cơ sở chính</div>
+          <div class="detail"><strong>Nội dung:</strong> Học thử cùng giảng viên ngành Công nghệ thông tin</div>
+        </section>
+        <div class="cta-wrap"><a class="cta" href="#dang-ky">Đăng ký tham gia ngay</a></div>
+        <p class="closing">Thân ái,<br><strong>Đại học Gia Định</strong></p>
+      </article>
+      <footer class="footer">
+        Bạn nhận email này vì đã đồng ý nhận thông tin từ Đại học Gia Định.<br>
+        <a href="#huy-dang-ky">Hủy đăng ký</a>
+      </footer>
+    </section>
+    <p class="alternates"><strong>Tiêu đề B (phương án thay thế):</strong> Khám phá ngành CNTT: Cùng tham gia Open Day tại Đại học Gia Định</p>
+  </main>
+</body>
+</html>
