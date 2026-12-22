@@ -2,7 +2,7 @@ import json
 import secrets
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -14,40 +14,64 @@ class ArtifactNotFoundError(LookupError):
 
 
 class ArtifactStore:
-    """Small persistent store for generated content and template drafts."""
+    """Persistent SQLite store for generated content and template drafts."""
+
+    _initialized_paths: set[str] = set()
 
     def __init__(self, database_path: str | None = None) -> None:
         self.database_path = database_path or settings.artifact_db_path
+        self.init_db()
+
+    def _resolved_path(self) -> Path:
+        return Path(self.database_path).resolve()
+
+    def init_db(self) -> None:
+        """Create schema and enable WAL mode once per database file path."""
+        path = self._resolved_path()
+        key = str(path)
+        if key in self._initialized_paths and path.exists():
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(path, timeout=10)
+        try:
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.execute("PRAGMA busy_timeout = 10000")
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS content_generations (
+                    content_id TEXT PRIMARY KEY,
+                    format TEXT NOT NULL,
+                    content_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS design_drafts (
+                    design_id TEXT PRIMARY KEY,
+                    content_id TEXT NOT NULL REFERENCES content_generations(content_id),
+                    format TEXT NOT NULL,
+                    plan_json TEXT NOT NULL,
+                    html TEXT NOT NULL,
+                    preview_token TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_design_drafts_content_id
+                    ON design_drafts(content_id);
+                """
+            )
+            connection.commit()
+            self._initialized_paths.add(key)
+        finally:
+            connection.close()
 
     @contextmanager
     def _connection(self):
-        path = Path(self.database_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        self.init_db()
+        path = self._resolved_path()
         connection = sqlite3.connect(path, timeout=10)
         connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = 10000")
         connection.execute("PRAGMA foreign_keys = ON")
-        connection.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS content_generations (
-                content_id TEXT PRIMARY KEY,
-                format TEXT NOT NULL,
-                content_json TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS design_drafts (
-                design_id TEXT PRIMARY KEY,
-                content_id TEXT NOT NULL REFERENCES content_generations(content_id),
-                format TEXT NOT NULL,
-                plan_json TEXT NOT NULL,
-                html TEXT NOT NULL,
-                preview_token TEXT NOT NULL,
-                provider TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_design_drafts_content_id
-                ON design_drafts(content_id);
-            """
-        )
         try:
             yield connection
             connection.commit()
@@ -136,3 +160,20 @@ class ArtifactStore:
             raise ArtifactNotFoundError("Design draft was not found")
         return {"format": row["format"], "html": row["html"]}
 
+    def cleanup_expired(self, max_age_days: int = 30) -> int:
+        """Delete design drafts and orphaned content older than max_age_days."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=max_age_days)).isoformat()
+        with self._connection() as connection:
+            cursor = connection.execute(
+                "DELETE FROM design_drafts WHERE created_at < ?",
+                (cutoff,),
+            )
+            deleted = cursor.rowcount
+            cursor = connection.execute(
+                """DELETE FROM content_generations
+                   WHERE created_at < ?
+                     AND content_id NOT IN (SELECT content_id FROM design_drafts)""",
+                (cutoff,),
+            )
+            deleted += cursor.rowcount
+        return deleted

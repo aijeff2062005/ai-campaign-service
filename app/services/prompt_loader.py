@@ -6,6 +6,13 @@ PROMPT_FILES = {
     "email": "EMAIL_CONTENT_PROMPT.md",
     "brochure": "BROCHURE_CONTENT_PROMPT.md",
     "leaflet": "LEAFLET_CONTENT_PROMPT.md",
+    "article": "ARTICLE_CONTENT_PROMPT.md",
+    "poster": "POSTER_CONTENT_PROMPT.md",
+    "video": "VIDEO_CONTENT_PROMPT.md",
+}
+ENGAGEMENT_PROMPT_FILES = {
+    "sentiment": "SENTIMENT_ANALYSIS_PROMPT.md",
+    "comment_reply": "COMMENT_REPLY_PROMPT.md",
 }
 DESIGN_PROMPT_FILES = {
     "email": "EMAIL_DESIGN_PROMPT.md",
@@ -24,13 +31,28 @@ FORMAT_DESIGN_KNOWLEDGE_FILES = {
     "leaflet": "LEAFLET_DESIGN_KNOWLEDGE.md",
 }
 VISUAL_REVIEW_PROMPT_FILE = "VISUAL_QUALITY_REVIEW_PROMPT.md"
+IMAGE_BRIEF_PROMPT_FILE = "IMAGE_BRIEF_PROMPT.md"
 
 
-@lru_cache(maxsize=3)
+@lru_cache(maxsize=8)
 def load_content_prompt(content_type: str) -> str:
     filename = PROMPT_FILES.get(content_type)
     if filename is None:
         raise ValueError(f"Unsupported content type: {content_type}")
+    prompt_path = PROMPT_DIR / filename
+    if not prompt_path.is_file():
+        raise RuntimeError(f"Prompt file not found: {prompt_path}")
+    prompt = prompt_path.read_text(encoding="utf-8").strip()
+    if not prompt:
+        raise RuntimeError(f"Prompt file is empty: {prompt_path}")
+    return prompt
+
+
+@lru_cache(maxsize=4)
+def load_engagement_prompt(task: str) -> str:
+    filename = ENGAGEMENT_PROMPT_FILES.get(task)
+    if filename is None:
+        raise ValueError(f"Unsupported engagement task: {task}")
     prompt_path = PROMPT_DIR / filename
     if not prompt_path.is_file():
         raise RuntimeError(f"Prompt file not found: {prompt_path}")
@@ -70,5 +92,16 @@ def load_visual_review_prompt() -> str:
     prompt = prompt_path.read_text(encoding="utf-8").strip()
     if not prompt:
         raise RuntimeError(f"Visual review prompt is empty: {prompt_path}")
+    return prompt
+
+
+@lru_cache(maxsize=1)
+def load_image_brief_prompt() -> str:
+    prompt_path = PROMPT_DIR / IMAGE_BRIEF_PROMPT_FILE
+    if not prompt_path.is_file():
+        raise RuntimeError(f"Image brief prompt not found: {prompt_path}")
+    prompt = prompt_path.read_text(encoding="utf-8").strip()
+    if not prompt:
+        raise RuntimeError(f"Image brief prompt is empty: {prompt_path}")
     return prompt
 

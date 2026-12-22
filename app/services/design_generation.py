@@ -14,14 +14,23 @@ from app.schemas.design import (
     DesignGenerationResponse,
     DesignPlan,
     DesignTypography,
+    GeneratedImageContext,
+    ImageBriefInput,
+    ImageBriefPlan,
+    ImagePromptSpec,
     SlotDesign,
     VisualReviewResult,
     contrast_ratio,
 )
 from app.services.artifact_store import ArtifactStore
 from app.services.design_renderer import render_design
-from app.services.image_search import DesignImage, UnsplashImageSearch
-from app.services.prompt_loader import load_design_prompt
+from app.services.email_renderer import render_email_html
+from app.services.image_search import (
+    DesignImage,
+    UnsplashImageSearch,
+    analyze_data_uri_image,
+)
+from app.services.prompt_loader import load_design_prompt, load_image_brief_prompt
 from app.services.visual_quality import review_preview
 
 
@@ -64,7 +73,7 @@ class DesignGenerationService:
     async def generate(
         self, format: str, content_id: str, design_notes: str | None
     ) -> DesignGenerationResponse:
-        stored_format, content = self.store.get_content(content_id)
+        stored_format, content = await asyncio.to_thread(self.store.get_content, content_id)
         if stored_format != format:
             raise ValueError(
                 f"Content ID belongs to {stored_format}; requested design format is {format}"
@@ -82,6 +91,10 @@ class DesignGenerationService:
                     "Brochure design preview requires the standard six tri-fold slots"
                 )
         review_feedback: list[str] = []
+        image_cache: dict[tuple[str, str, str, str], DesignImage | None] = {}
+        brief = await self._plan_image_brief(format, content, required_slots, design_notes)
+        prefetched_images, image_contexts = await self._fetch_brief_images(brief)
+        slot_image_cache: dict[str, DesignImage] = dict(prefetched_images)
         final_plan: DesignPlan | None = None
         final_html = ""
         final_images: dict[str, DesignImage] = {}
@@ -95,6 +108,9 @@ class DesignGenerationService:
                 design_notes=design_notes,
                 variation_seed=secrets.token_hex(6),
                 review_feedback=review_feedback,
+                art_direction_brief=brief.style_direction,
+                preferred_background_mode=brief.preferred_background_mode,
+                generated_images=image_contexts,
             )
             result = await self.provider.generate_json(
                 f"{format}-design", load_design_prompt(format), agent_input
@@ -136,7 +152,12 @@ class DesignGenerationService:
                     "Một số trường thiết kế thiếu hoặc không hợp lệ đã được thay bằng lựa chọn an toàn."
                 )
 
-            images = await self._search_images(plan, format)
+            images = await self._search_images(
+                plan,
+                format,
+                cache=image_cache,
+                slot_cache=slot_image_cache,
+            )
             if len(images) < len(plan.image_queries):
                 plan.warnings.append(
                     "Một số truy vấn ảnh không có ảnh phù hợp; các vùng đó dùng minh họa đồ họa trừu tượng."
@@ -148,14 +169,18 @@ class DesignGenerationService:
 
             design_id = str(uuid4())
             preview_token = secrets.token_urlsafe(24)
-            html = render_design(
-                format,
-                content,
-                plan,
-                image=images,
-                design_id=design_id,
-                preview_token=preview_token,
-            )
+            if format == "email":
+                html, email_warnings = render_email_html(content, plan, images)
+                plan.warnings.extend(email_warnings)
+            else:
+                html = render_design(
+                    format,
+                    content,
+                    plan,
+                    image=images,
+                    design_id=design_id,
+                    preview_token=preview_token,
+                )
             final_plan, final_html, final_images = plan, html, images
             try:
                 review = await review_preview(
@@ -187,7 +212,9 @@ class DesignGenerationService:
         plan = final_plan
         html = final_html
         images = final_images
-        preview_token = self.store.save_design(
+        contains_ai_media = any(img.is_ai_generated for img in images.values())
+        preview_token = await asyncio.to_thread(
+            self.store.save_design,
             design_id=design_id,
             content_id=content_id,
             format=format,
@@ -207,6 +234,7 @@ class DesignGenerationService:
             preview_url=(
                 f"/v1/designs/{design_id}/preview?token={preview_token}"
             ),
+            contains_ai_media=contains_ai_media,
             warnings=plan.warnings,
             provider=self.provider.name,
         )
@@ -561,24 +589,178 @@ class DesignGenerationService:
                 adjusted = True
         return DesignPalette(tokens=tokens), adjusted or tokens != original_tokens
 
-    async def _search_images(self, plan: DesignPlan, format: str) -> dict[str, DesignImage]:
-        query_specs = plan.image_queries
-        if not query_specs:
-            return {}
+    async def _plan_image_brief(
+        self,
+        format: str,
+        content: dict[str, object],
+        required_slots: list[str],
+        design_notes: str | None,
+    ) -> ImageBriefPlan:
+        """Stage 1: derive style direction and per-slot image prompts before layout."""
+        fallback_slots = required_slots[: (2 if format == "leaflet" else min(3, len(required_slots)))]
+        notes = (design_notes or "").strip()
+        style_fallback = (
+            f"University editorial photography reflecting: {notes}"
+            if notes
+            else "Warm, bright, modern university editorial photography for prospective students."
+        )[:400]
+        prefers_bg = any(
+            kw in notes.lower()
+            for kw in ("background", "nền ảnh", "ảnh nền", "full-bleed", "scenic")
+        )
+        fallback_prompts = [
+            ImagePromptSpec(
+                slot=slot,
+                prompt=(
+                    f"Editorial photography for a university campaign: "
+                    f"{self._fallback_image_query(content, format, slot)}. "
+                    f"Style mood: {style_fallback}. "
+                    "Natural lighting, authentic atmosphere, sharp focus, zero text, zero watermark, no logos."
+                )[:500],
+                search_query=self._fallback_image_query(content, format, slot),
+                orientation="portrait" if format == "leaflet" else "landscape",
+                aspect_ratio="portrait" if format == "leaflet" else "landscape",
+                intended_role=(
+                    "background"
+                    if prefers_bg and index == 0
+                    else ("feature" if index == 0 else "supporting")
+                ),
+            )
+            for index, slot in enumerate(fallback_slots)
+        ]
+        fallback_plan = ImageBriefPlan(
+            style_direction=style_fallback,
+            preferred_background_mode="photo_background" if prefers_bg else "vector_style",
+            image_prompts=fallback_prompts,
+        )
+        try:
+            brief_input = ImageBriefInput(
+                format=format,  # type: ignore[arg-type]
+                content=content,
+                required_slots=required_slots,
+                design_notes=design_notes,
+            )
+            raw = await self.provider.generate_json(
+                f"{format}-image-brief", load_image_brief_prompt(), brief_input
+            )
+            parsed = ImageBriefPlan.model_validate(raw)
+        except Exception:
+            return fallback_plan
+
+        seen: set[str] = set()
+        valid_prompts: list[ImagePromptSpec] = []
+        allowed = set(required_slots)
+        for spec in parsed.image_prompts:
+            if spec.slot in allowed and spec.slot not in seen:
+                seen.add(spec.slot)
+                valid_prompts.append(spec)
+        if not valid_prompts:
+            return fallback_plan
+        return ImageBriefPlan(
+            style_direction=parsed.style_direction,
+            preferred_background_mode=parsed.preferred_background_mode,
+            image_prompts=valid_prompts,
+        )
+
+    async def _fetch_brief_images(
+        self,
+        brief: ImageBriefPlan,
+    ) -> tuple[dict[str, DesignImage], list[GeneratedImageContext]]:
+        """Stage 2: generate/fetch images in parallel and inspect dominant colors & brightness."""
+        if not brief.image_prompts:
+            return {}, []
         search = UnsplashImageSearch()
         results = await asyncio.gather(
             *(
                 search.search(
-                    item.query,
-                    orientation=item.orientation,
-                    aspect_ratio=item.aspect_ratio,
+                    spec.search_query,
+                    orientation=spec.orientation,
+                    aspect_ratio=spec.aspect_ratio,
+                    generation_prompt=spec.prompt,
                 )
-                for item in query_specs
+                for spec in brief.image_prompts
             ),
             return_exceptions=True,
         )
-        return {
-            item.slot: result
-            for item, result in zip(query_specs, results)
-            if result is not None and not isinstance(result, BaseException)
-        }
+        images: dict[str, DesignImage] = {}
+        contexts: list[GeneratedImageContext] = []
+        for spec, result in zip(brief.image_prompts, results):
+            if result is None or isinstance(result, BaseException):
+                continue
+            images[spec.slot] = result
+            dominant_colors, brightness = analyze_data_uri_image(result.url)
+            contexts.append(
+                GeneratedImageContext(
+                    slot=spec.slot,
+                    prompt_used=spec.prompt,
+                    is_ai_generated=result.is_ai_generated,
+                    width=result.width,
+                    height=result.height,
+                    intended_role=spec.intended_role,
+                    dominant_colors=dominant_colors,
+                    brightness=brightness,
+                )
+            )
+        return images, contexts
+
+    async def _search_images(
+        self,
+        plan: DesignPlan,
+        format: str,
+        *,
+        cache: dict[tuple[str, str, str, str], DesignImage | None] | None = None,
+        slot_cache: dict[str, DesignImage] | None = None,
+    ) -> dict[str, DesignImage]:
+        query_specs = plan.image_queries
+        if not query_specs:
+            return dict(slot_cache) if slot_cache else {}
+        search = UnsplashImageSearch()
+        key_for = lambda item: (
+            item.slot,
+            item.query.strip().lower(),
+            item.orientation,
+            item.aspect_ratio,
+        )
+        to_fetch = [
+            item
+            for item in query_specs
+            if (slot_cache is None or item.slot not in slot_cache)
+            and (cache is None or key_for(item) not in cache)
+        ]
+        if to_fetch:
+            results = await asyncio.gather(
+                *(
+                    search.search(
+                        item.query,
+                        orientation=item.orientation,
+                        aspect_ratio=item.aspect_ratio,
+                    )
+                    for item in to_fetch
+                ),
+                return_exceptions=True,
+            )
+            if cache is not None:
+                for item, result in zip(to_fetch, results):
+                    resolved_item = None if isinstance(result, BaseException) else result
+                    cache[key_for(item)] = resolved_item
+                    if slot_cache is not None and resolved_item is not None:
+                        slot_cache[item.slot] = resolved_item
+            else:
+                resolved_direct = {
+                    item.slot: result
+                    for item, result in zip(to_fetch, results)
+                    if result is not None and not isinstance(result, BaseException)
+                }
+                if slot_cache:
+                    return {**slot_cache, **resolved_direct}
+                return resolved_direct
+        resolved: dict[str, DesignImage] = dict(slot_cache) if slot_cache else {}
+        for item in query_specs:
+            if item.slot in resolved:
+                continue
+            cached = cache.get(key_for(item)) if cache is not None else None
+            if cached is not None:
+                resolved[item.slot] = cached
+                if slot_cache is not None:
+                    slot_cache[item.slot] = cached
+        return resolved

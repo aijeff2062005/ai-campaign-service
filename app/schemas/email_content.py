@@ -17,6 +17,7 @@ class EmailContentResponse(BaseModel):
     key_points: list[str] = Field(default_factory=list, max_length=10)
     cta_label: str
     closing: str
+    unverified_numbers: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     provider: str
     content_id: str = Field(min_length=36, max_length=36)

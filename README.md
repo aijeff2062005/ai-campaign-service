@@ -1,6 +1,6 @@
 # GDU AI Campaign Service
 
-API that drafts campaign copy and education-focused visual design drafts for email, tri-fold brochure, and A5 two-sided leaflet workflows. It does not approve content, manage recipients, or send email. The existing email gateway remains responsible for delivery.
+API that drafts campaign copy and education-focused visual design drafts for email, tri-fold brochure, A5 two-sided leaflet, social articles, posters, and video scripts, plus content auditing, lead sentiment analysis, and comment reply suggestions. It does not approve content, manage recipients, or send email. The existing email gateway remains responsible for delivery.
 
 ## Architecture
 
@@ -31,7 +31,7 @@ Design knowledge is loaded from `EDUCATION_DESIGN_KNOWLEDGE.md`, `PRINT_AND_EMAI
 ## Run locally
 
 ```powershell
-cd E:\crm_email\ai-campaign-service
+cd D:\Downloads\Job\Campaign\ai-campaign-service-main\ai-campaign-service-main
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 docker compose up --build -d
 ```
@@ -68,10 +68,21 @@ Keep `AI_SERVICE_BIND_HOST=127.0.0.1` for local testing. Before exposing the ser
 
 ## API and storage
 
-Content endpoints: `POST /v1/email-content/generate`, `POST /v1/brochure-content/generate`, and `POST /v1/leaflet-content/generate`.
+Content endpoints:
+- `POST /v1/email-content/generate`
+- `POST /v1/brochure-content/generate`
+- `POST /v1/leaflet-content/generate`
+- `POST /v1/article-content/generate`
+- `POST /v1/poster-content/generate`
+- `POST /v1/video-content/generate`
+- `POST /v1/content/audit`
 
-Design endpoints: `POST /v1/email-design/generate`, `POST /v1/brochure-design/generate`, and `POST /v1/leaflet-design/generate`. Each design request references `content_id`; the service persists HTML and a validated layout plan, then returns `design_id` and `preview_url`.
+Design endpoints: `POST /v1/email-design/generate`, `POST /v1/brochure-design/generate`, and `POST /v1/leaflet-design/generate`. Each design request references `content_id`; the service persists HTML and a validated layout plan, then returns `design_id`, `preview_url`, and `contains_ai_media`. Email designs are rendered as table-based inline-CSS HTML compatible with major email clients.
 
-Rendering endpoints: `GET /v1/designs/{design_id}/preview?token=...` for HTML preview and `GET /v1/designs/{design_id}/pdf` for brochure/leaflet PDF. See [docs/api-contract.md](docs/api-contract.md).
+Engagement & Lead AI endpoints:
+- `POST /v1/sentiment/analyze`
+- `POST /v1/comments/suggest-reply`
+
+Rendering endpoints: `GET /v1/designs/{design_id}/preview?token=...` for HTML preview, `GET /v1/designs/{design_id}/html` for raw HTML integration (email gateway), and `GET /v1/designs/{design_id}/pdf` for brochure/leaflet PDF. See [docs/api-contract.md](docs/api-contract.md).
 
 SQLite is appropriate for this single-instance prototype. Before running multiple service replicas, move artifact storage to the CRM's shared database or another shared database; local SQLite volumes do not coordinate across replicas.

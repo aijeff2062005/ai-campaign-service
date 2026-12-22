@@ -2,7 +2,9 @@ from html import escape
 import re
 from typing import Any
 
+from app.core.config import settings
 from app.schemas.design import DesignPlan, SlotDesign
+from app.services.email_renderer import render_email_html
 from app.services.image_search import DesignImage
 
 INTERNAL_SLOT_LABELS = {
@@ -165,6 +167,19 @@ body {
 .design-slot.density-airy { --slot-pad-y: 28px; --slot-pad-x: 26px; --slot-gap: 17px; }
 
 .design-slot.align-center > .slot-flow { align-items: center; text-align: center; }
+.design-slot.align-center .design-block-brand { align-self: flex-start; text-align: left; }
+.design-slot.align-center .design-block-heading {
+  width: 100%;
+  text-align: center;
+  text-wrap: balance;
+}
+.design-slot.align-center .design-block-body {
+  width: 100%;
+  max-width: 92%;
+  margin-left: auto;
+  margin-right: auto;
+  text-align: center;
+}
 .design-slot.align-right > .slot-flow { align-items: flex-end; text-align: right; }
 .design-slot.valign-center > .slot-flow { justify-content: center; }
 .design-slot.valign-bottom > .slot-flow { justify-content: flex-end; }
@@ -174,7 +189,7 @@ body {
 .design-slot.valign-distributed .design-block-closing { margin-top: auto; }
 
 .design-slot.width-narrow > .slot-flow { max-width: 80%; }
-.design-slot.width-standard > .slot-flow { max-width: 96%; }
+.design-slot.width-standard > .slot-flow { max-width: 100%; }
 .design-slot.width-wide > .slot-flow,
 .design-slot.width-full > .slot-flow { max-width: 100%; }
 
@@ -298,6 +313,11 @@ body {
 }
 
 /* Full-bleed top image band for hero / poster / split */
+.design-slot.composition-hero.image-placement-top > .slot-flow,
+.design-slot.composition-poster.image-placement-top > .slot-flow,
+.design-slot.composition-split.image-placement-top > .slot-flow {
+  max-width: 100%;
+}
 .design-slot.composition-hero.image-placement-top .design-block-image,
 .design-slot.composition-poster.image-placement-top .design-block-image,
 .design-slot.composition-split.image-placement-top .design-block-image {
@@ -777,30 +797,52 @@ body {
 }
 
 /* =========================================================
-   FORMAT 3: LEAFLET (A5 Portrait 148x210mm, 2 sides)
+   FORMAT 3: LEAFLET (Unified 2-Panel A4 Landscape Spread)
    ========================================================= */
 .leaflet-preview {
-  display: flex;
-  align-items: flex-start;
-  gap: 18px;
+  display: block;
   width: max-content;
   max-width: 100%;
   margin: 0 auto;
 }
+.leaflet-spread {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 296mm;
+  height: 210mm;
+  overflow: hidden;
+  background: var(--palette-background);
+  box-shadow: 0 16px 44px rgba(15, 23, 42, .16);
+  border-radius: 4px;
+  page-break-after: always;
+}
+.leaflet-spread > .spread-master-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+}
 .leaflet-page {
   position: relative;
+  z-index: 1;
   width: 148mm;
   height: 210mm;
   padding: 0;
   overflow: hidden;
   color: var(--slot-text);
-  background: var(--slot-bg);
-  box-shadow: 0 12px 36px rgba(15, 23, 42, .12);
-  page-break-after: always;
+  background: transparent;
+  box-shadow: none;
+  border-right: 1px dashed color-mix(in srgb, var(--palette-primary) 22%, transparent);
+  page-break-after: auto;
 }
-.leaflet-page .design-slot {
+.leaflet-page:last-child { border-right: 0; }
+.leaflet-spread .leaflet-page .design-slot {
   height: 100%;
   min-height: 100%;
+  background: transparent;
   --slot-pad-y: 13mm;
   --slot-pad-x: 12mm;
 }
@@ -808,8 +850,47 @@ body {
   min-height: 100%;
 }
 .leaflet-page .design-block-image {
-  min-height: 68mm;
-  max-height: 98mm;
+  min-height: 52mm;
+  max-height: 68mm;
+}
+.leaflet-spread .leaflet-page .design-slot.composition-hero.image-placement-top .design-block-image,
+.leaflet-spread .leaflet-page .design-slot.composition-poster.image-placement-top .design-block-image,
+.leaflet-spread .leaflet-page .design-slot.composition-split.image-placement-top .design-block-image {
+  width: 82%;
+  max-width: 112mm;
+  min-height: 0;
+  max-height: 62mm;
+  aspect-ratio: 16 / 10;
+  margin: 4px auto 6px;
+  padding: 5px;
+  background: var(--palette-surface);
+  border: 1.5px solid color-mix(in srgb, var(--palette-primary) 28%, transparent);
+  border-radius: 18px;
+  box-shadow: 8px 8px 0 color-mix(in srgb, var(--palette-primary) 88%, transparent), 0 14px 28px rgba(15, 23, 42, .16);
+  overflow: visible;
+}
+.leaflet-spread .leaflet-page .design-slot.composition-hero.image-placement-top .photo-frame,
+.leaflet-spread .leaflet-page .design-slot.composition-poster.image-placement-top .photo-frame,
+.leaflet-spread .leaflet-page .design-slot.composition-split.image-placement-top .photo-frame,
+.leaflet-spread .leaflet-page .design-slot.composition-hero.image-placement-top img,
+.leaflet-spread .leaflet-page .design-slot.composition-poster.image-placement-top img,
+.leaflet-spread .leaflet-page .design-slot.composition-split.image-placement-top img {
+  border-radius: 13px;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: var(--image-focus, 50% 22%);
+}
+.leaflet-spread .leaflet-page .design-slot.align-center > .slot-flow {
+  justify-content: center;
+}
+.leaflet-spread .leaflet-page .design-slot.align-center .design-block-brand {
+  margin-bottom: auto;
+}
+.leaflet-spread .leaflet-page .design-slot.align-center .design-block-body:last-child,
+.leaflet-spread .leaflet-page .design-slot.align-center .design-block-cta:last-child {
+  margin-bottom: auto;
 }
 .leaflet-page .design-block-heading {
   font-size: clamp(22px, 2.8vw, 30px);
@@ -824,6 +905,131 @@ body {
 .leaflet-page .key-points {
   font-size: 12px;
 }
+.leaflet-page .density-compact {
+  --slot-pad-y: 9mm;
+  --slot-pad-x: 10mm;
+}
+.leaflet-page .density-compact > .slot-flow {
+  gap: 8px;
+}
+.leaflet-page .density-compact .design-block-image {
+  min-height: 44mm;
+  max-height: 60mm;
+}
+.leaflet-page .density-compact .design-block-heading {
+  font-size: clamp(19px, 2.3vw, 24px);
+}
+.leaflet-page .density-compact .design-block-body {
+  font-size: 11px;
+  line-height: 1.42;
+}
+.leaflet-page .density-compact .key-points {
+  font-size: 10.5px;
+  gap: 5px;
+}
+.structured-facts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 8px;
+  white-space: normal;
+}
+.structured-facts-grid .fact-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--palette-surface) 92%, transparent);
+  border: 1px solid color-mix(in srgb, var(--palette-primary) 16%, transparent);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, .05);
+  min-width: 0;
+}
+.structured-facts-grid .fact-card.fact-wide {
+  grid-column: 1 / -1;
+}
+.structured-facts-grid .fact-icon {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--slot-accent) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--slot-accent) 28%, transparent);
+  margin-top: 1px;
+  color: var(--slot-accent);
+}
+.structured-facts-grid .fact-icon svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.heading-with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.heading-icon-badge {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--slot-accent) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--slot-accent) 30%, transparent);
+  color: var(--slot-accent);
+}
+.heading-icon-badge svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.cta-arrow {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.cta-arrow svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.structured-facts-grid .fact-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.structured-facts-grid .fact-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  text-transform: uppercase;
+  color: var(--slot-accent);
+  line-height: 1.25;
+}
+.structured-facts-grid .fact-value {
+  font-size: 10.5px;
+  line-height: 1.38;
+  color: var(--slot-text);
+  overflow-wrap: anywhere;
+}
 
 /* Responsive screen preview */
 @media (max-width: 860px) {
@@ -831,7 +1037,9 @@ body {
   .brochure-preview, .leaflet-preview { width: 100%; display: block; }
   .brochure-spread { width: 100%; height: auto; }
   .brochure-panel { height: auto; min-height: 420px; }
-  .leaflet-page { width: 100%; height: auto; min-height: 640px; margin-bottom: 16px; }
+  .leaflet-spread { width: 100%; height: auto; grid-template-columns: minmax(0, 1fr); }
+  .leaflet-page { width: 100%; height: auto; min-height: 640px; border-right: 0; border-bottom: 1px dashed color-mix(in srgb, var(--palette-primary) 22%, transparent); }
+  .leaflet-page:last-child { border-bottom: 0; }
   .composition-split.image-placement-side > .slot-flow { grid-template-columns: minmax(0, 1fr); }
   .composition-split.image-placement-side .design-block-image { grid-row: auto; }
 }
@@ -843,14 +1051,15 @@ body {
   .email-canvas { width: auto; max-width: none; margin: 0; padding: 0; }
   .email-card { border: 0; border-radius: 0; box-shadow: none; }
   .brochure-preview, .leaflet-preview { display: block; width: auto; max-width: none; margin: 0; }
-  .brochure-spread, .leaflet-page {
+  .brochure-spread, .leaflet-spread {
     box-shadow: none;
     margin: 0;
+    border-radius: 0;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
-  .brochure-panel { border-right: 0; }
-  .brochure-spread, .leaflet-page { page-break-after: always; }
+  .brochure-panel, .leaflet-page { border-right: 0; }
+  .brochure-spread, .leaflet-spread { page-break-after: always; }
   .photo-credit { font-size: 7.5px; }
 }
 """
@@ -887,6 +1096,8 @@ def _image_markup(
     slot: str = "default",
 ) -> str:
     if image is None:
+        if settings.cloudflare_image_only:
+            return ""
         variant = sum(ord(ch) for ch in slot) % 4
         uid = re.sub(r"[^a-z0-9]", "", slot.lower()) or "s"
         if variant == 0:
@@ -935,14 +1146,7 @@ def _image_markup(
             f'{shapes}</svg></div>'
         )
     src = escape(image.url, quote=True)
-    photographer = escape(image.photographer)
-    photographer_url = escape(image.photographer_url, quote=True)
-    photo_url = escape(image.photo_url, quote=True)
-    return (
-        f'<div class="photo-frame {class_name}"><img src="{src}" alt="Ảnh minh họa giáo dục">'
-        f'<small class="photo-credit">Ảnh minh họa: <a href="{photographer_url}">{photographer}</a> · '
-        f'<a href="{photo_url}">Unsplash</a></small></div>'
-    )
+    return f'<div class="photo-frame {class_name}"><img src="{src}" alt="Ảnh minh họa giáo dục"></div>'
 
 
 ICON_CALENDAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>'
@@ -953,25 +1157,143 @@ ICON_GIFT = '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 12
 ICON_USERS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>'
 ICON_WORKSHOP = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>'
 ICON_SPARK = '<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>'
+ICON_CLOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>'
+ICON_MAIL = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 6l-10 7L2 6"/></svg>'
+ICON_QR = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h6"/></svg>'
+ICON_BRIEFCASE = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/><path d="M2 13h20"/></svg>'
+ICON_ARROW_RIGHT = '<svg viewBox="0 0 24 24" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>'
 
 
-def _icon_for_point(text: str) -> str:
-    lowered = text.lower()
-    if any(k in lowered for k in ("thời gian", "ngày", "giờ", "lịch", "08:", "09:", "10:", "13:", "14:")):
-        return ICON_CALENDAR
-    if any(k in lowered for k in ("địa điểm", "cơ sở", "sân trường", "hội trường", "phòng", "địa chỉ")):
-        return ICON_PIN
-    if any(k in lowered for k in ("hotline", "điện thoại", "liên hệ", "email", "website", "zalo")):
+def _match_icon_text(lowered: str) -> str | None:
+    if any(k in lowered for k in ("email", "mail", "hộp thư")):
+        return ICON_MAIL
+    if any(k in lowered for k in ("hotline", "điện thoại", "liên hệ", "zalo")):
         return ICON_PHONE
-    if any(k in lowered for k in ("học bổng", "miễn phí", "quà", "quyền lợi", "ưu đãi", "chứng nhận")):
+    if any(k in lowered for k in ("đăng ký", "qr", "link", "website", "truy cập", "cách thức")):
+        return ICON_QR
+    if any(k in lowered for k in ("thời gian", "giờ", "hạn chót", "deadline", "check-in")):
+        return ICON_CLOCK
+    if any(k in lowered for k in ("ngày", "lịch")):
+        return ICON_CALENDAR
+    if any(k in lowered for k in ("địa điểm", "cơ sở", "sân trường", "hội trường", "địa chỉ")):
+        return ICON_PIN
+    if any(k in lowered for k in ("học bổng", "ưu đãi", "quà", "quyền lợi", "chứng nhận", "miễn phí")):
         return ICON_GIFT
-    if any(k in lowered for k in ("ngành", "đào tạo", "chương trình", "học tập", "giảng viên", "tuyển sinh")):
-        return ICON_CAP
-    if any(k in lowered for k in ("học sinh", "sinh viên", "phụ huynh", "đối tượng", "dành cho")):
-        return ICON_USERS
-    if any(k in lowered for k in ("workshop", "studio", "thực hành", "trải nghiệm", "hoạt động", "tham quan")):
+    if any(k in lowered for k in ("hoạt động", "workshop", "studio", "thực hành", "trải nghiệm", "tham quan", "lab")):
         return ICON_WORKSHOP
-    return ICON_SPARK
+    if any(k in lowered for k in ("chuyên ngành", "ngành", "đào tạo", "chương trình", "giảng viên", "tuyển sinh")):
+        return ICON_CAP
+    if any(k in lowered for k in ("nội dung", "thực tập", "việc làm", "doanh nghiệp", "sự nghiệp")):
+        return ICON_BRIEFCASE
+    if any(k in lowered for k in ("học sinh", "sinh viên", "phụ huynh", "đối tượng")):
+        return ICON_USERS
+    return None
+
+
+def _icon_for_point(text: str, *, label: str = "") -> str:
+    if label:
+        matched = _match_icon_text(label.lower())
+        if matched is not None:
+            return matched
+    matched = _match_icon_text(text.lower())
+    return matched if matched is not None else ICON_SPARK
+
+
+def _body_markup(text: str) -> str:
+    """Format dense multi-line Label: Value blocks into a scannable 2-column grid."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    entries: list[tuple[str, str]] = []
+    for line in lines:
+        match = re.match(r"^([^:\n]{2,42}):\s+(.+)$", line)
+        if not match:
+            continue
+        label = match.group(1).strip()
+        value = match.group(2).strip()
+        if label.lower() in {"http", "https"}:
+            continue
+        entries.append((label, value))
+    if len(entries) < 4:
+        return f'<div class="design-block design-block-body">{escape(text)}</div>'
+
+    is_wide = [len(value) > 65 or len(label) > 26 for label, value in entries]
+    run_start: int | None = None
+    for idx, wide in enumerate(is_wide):
+        if not wide and run_start is None:
+            run_start = idx
+        elif wide and run_start is not None:
+            if (idx - run_start) % 2 == 1:
+                is_wide[idx - 1] = True
+            run_start = None
+    if run_start is not None and (len(is_wide) - run_start) % 2 == 1:
+        is_wide[-1] = True
+
+    cards = []
+    for (label, value), wide in zip(entries, is_wide):
+        wide_class = " fact-wide" if wide else ""
+        icon = _icon_for_point(value, label=label)
+        cards.append(
+            f'<div class="fact-card{wide_class}">'
+            f'<span class="fact-icon">{icon}</span>'
+            f'<div class="fact-copy">'
+            f'<span class="fact-label">{escape(label)}</span>'
+            f'<span class="fact-value">{escape(value)}</span>'
+            f'</div></div>'
+        )
+    return f'<div class="design-block design-block-body structured-facts-grid">{"".join(cards)}</div>'
+
+
+def _tech_ornament_svg() -> str:
+    """Subtle tech honeycomb cluster, 45-degree circuit traces, and HUD tech ring."""
+    return (
+        '<g class="tech-honeycomb" fill="none" stroke="var(--slot-accent)" stroke-width="1.25" opacity=".24">'
+        '<polygon points="486,18 504,8 522,18 522,38 504,48 486,38" fill="var(--slot-accent)" fill-opacity=".08"/>'
+        '<polygon points="522,18 540,8 558,18 558,38 540,48 522,38"/>'
+        '<polygon points="450,38 468,28 486,38 486,58 468,68 450,58"/>'
+        '<polygon points="486,38 504,28 522,38 522,58 504,68 486,58"/>'
+        '<polygon points="522,38 540,28 558,38 558,58 540,68 522,58" fill="var(--palette-secondary)" fill-opacity=".10"/>'
+        '<polygon points="468,68 486,58 504,68 504,88 486,98 468,88"/>'
+        '<polygon points="504,68 522,58 540,68 540,88 522,98 504,88"/>'
+        '<polygon points="522,98 540,88 558,98 558,118 540,128 522,118" fill="var(--slot-accent)" fill-opacity=".06"/>'
+        '<circle cx="508" cy="64" r="56" stroke-dasharray="18 7 6 7" stroke-width="1.4" opacity=".68"/>'
+        '<circle cx="508" cy="64" r="42" stroke="var(--palette-secondary)" stroke-dasharray="3 6" stroke-width="1.1" opacity=".75"/>'
+        '<circle cx="508" cy="64" r="30" stroke-width="0.9" opacity=".45"/>'
+        '</g>'
+        '<g class="tech-circuit" fill="none" stroke="var(--palette-secondary)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" opacity=".26">'
+        '<polyline points="560,26 516,26 496,46 440,46"/>'
+        '<polyline points="560,72 528,72 504,96 456,96"/>'
+        '<polyline points="560,114 536,114 514,136 476,136"/>'
+        '<polyline points="0,704 42,704 64,682 104,682"/>'
+        '<polyline points="0,726 30,726 52,704 82,704"/>'
+        '<circle cx="440" cy="46" r="3.2" fill="var(--slot-accent)" stroke="none"/>'
+        '<circle cx="456" cy="96" r="2.8" fill="var(--palette-secondary)" stroke="none"/>'
+        '<circle cx="476" cy="136" r="2.8" fill="var(--slot-accent)" stroke="none"/>'
+        '<circle cx="104" cy="682" r="3" fill="var(--slot-accent)" stroke="none"/>'
+        '<circle cx="82" cy="704" r="2.6" fill="var(--palette-secondary)" stroke="none"/>'
+        '</g>'
+    )
+
+
+def _flowing_silk_wave_svg(uid: str) -> str:
+    """Flowing multi-strand Bezier silk ribbons along the bottom and subtle top sweep."""
+    return (
+        f'<defs><linearGradient id="sw-{uid}" x1="0" y1="0" x2="1" y2="0">'
+        '<stop offset="0%" stop-color="var(--palette-secondary)" stop-opacity=".20"/>'
+        '<stop offset="50%" stop-color="var(--slot-accent)" stop-opacity=".18"/>'
+        '<stop offset="100%" stop-color="var(--palette-secondary)" stop-opacity=".22"/>'
+        '</linearGradient></defs>'
+        '<g class="silk-wave" fill="none" stroke-linecap="round">'
+        f'<path d="M-10,724 C120,656 260,776 410,704 C480,670 530,682 570,694 L570,794 L-10,794 Z" fill="url(#sw-{uid})" stroke="none"/>'
+        '<path d="M-10,718 C115,654 252,768 408,698 C478,666 528,676 570,688" stroke="var(--palette-secondary)" stroke-width="1.3" opacity=".32"/>'
+        '<path d="M-10,728 C122,664 260,776 416,708 C484,678 532,688 570,698" stroke="var(--slot-accent)" stroke-width="1.2" opacity=".30"/>'
+        '<path d="M-10,738 C128,674 268,784 424,718 C490,690 536,698 570,708" stroke="var(--palette-secondary)" stroke-width="1.1" opacity=".26"/>'
+        '<path d="M-10,748 C134,686 276,792 432,728 C496,702 540,708 570,718" stroke="var(--slot-accent)" stroke-width="1.0" opacity=".24"/>'
+        '<path d="M-10,758 C142,698 286,798 440,738 C502,714 544,718 570,728" stroke="var(--palette-secondary)" stroke-width="0.9" opacity=".22"/>'
+        '<path d="M-10,768 C150,710 296,804 448,748 C508,726 548,728 570,738" stroke="var(--slot-accent)" stroke-width="0.85" opacity=".20"/>'
+        '<path d="M-10,32 C110,72 225,4 360,36" stroke="var(--slot-accent)" stroke-width="1.0" opacity=".18"/>'
+        '<path d="M-10,40 C115,80 232,12 368,44" stroke="var(--palette-secondary)" stroke-width="0.9" opacity=".15"/>'
+        '<path d="M-10,48 C120,88 238,20 376,52" stroke="var(--slot-accent)" stroke-width="0.8" opacity=".12"/>'
+        '</g>'
+    )
 
 
 def _slot_backdrop_svg(background_style: str, slot: str) -> str:
@@ -1047,6 +1369,8 @@ def _slot_backdrop_svg(background_style: str, slot: str) -> str:
             '<stop offset="100%" stop-color="var(--palette-primary)" stop-opacity=".12"/>'
             '</linearGradient></defs>'
             f'<rect width="560" height="794" fill="url(#eg-{uid})"/>'
+            f'{_flowing_silk_wave_svg(uid)}'
+            f'{_tech_ornament_svg()}'
             '<line x1="36" y1="744" x2="524" y2="744" stroke="var(--slot-accent)" stroke-width="2" opacity=".55"/>'
             '</svg>'
         )
@@ -1057,6 +1381,7 @@ def _slot_backdrop_svg(background_style: str, slot: str) -> str:
             '<path d="M28 0H0V28" fill="none" stroke="var(--slot-text)" stroke-opacity=".07" stroke-width="1"/>'
             '</pattern></defs>'
             f'<rect width="560" height="794" fill="url(#tg-{uid})"/>'
+            f'{_tech_ornament_svg()}'
             '<rect x="445" y="0" width="115" height="8" fill="var(--slot-accent)"/>'
             '<polygon points="0,710 140,710 175,794 0,794" fill="var(--slot-accent)" opacity=".22"/>'
             '</svg>'
@@ -1097,6 +1422,63 @@ def _resolve_spread_style(plan: DesignPlan) -> str:
     if styles & {"editorial_gradient"}:
         return "editorial_clean"
     return "organic_wave"
+
+
+def _leaflet_spread_backdrop_svg(uid: str) -> str:
+    """Single continuous master SVG backdrop spanning both halves of a 2-panel leaflet spread."""
+    return (
+        '<svg class="spread-master-svg" viewBox="0 0 1122 794" preserveAspectRatio="none" aria-hidden="true">'
+        f'<defs>'
+        f'<linearGradient id="lfbg-{uid}" x1="0" y1="0" x2="1" y2="1">'
+        '<stop offset="0%" stop-color="var(--palette-accent)" stop-opacity=".18"/>'
+        '<stop offset="48%" stop-color="var(--palette-background)" stop-opacity="0"/>'
+        '<stop offset="100%" stop-color="var(--palette-primary)" stop-opacity=".16"/>'
+        '</linearGradient>'
+        f'<linearGradient id="lfsw-{uid}" x1="0" y1="0" x2="1" y2="0">'
+        '<stop offset="0%" stop-color="var(--palette-primary)" stop-opacity=".18"/>'
+        '<stop offset="35%" stop-color="var(--palette-secondary)" stop-opacity=".16"/>'
+        '<stop offset="68%" stop-color="var(--palette-accent)" stop-opacity=".18"/>'
+        '<stop offset="100%" stop-color="var(--palette-primary)" stop-opacity=".22"/>'
+        '</linearGradient>'
+        '</defs>'
+        f'<rect width="1122" height="794" fill="url(#lfbg-{uid})"/>'
+        '<g class="silk-wave" fill="none" stroke-linecap="round">'
+        f'<path d="M-10,722 C190,652 380,774 561,708 C742,642 930,762 1132,688 L1132,794 L-10,794 Z" fill="url(#lfsw-{uid})" stroke="none"/>'
+        '<path d="M-10,716 C190,646 380,766 561,700 C742,634 930,754 1132,680" stroke="var(--palette-secondary)" stroke-width="1.35" opacity=".32"/>'
+        '<path d="M-10,726 C195,658 386,776 561,712 C736,648 928,766 1132,692" stroke="var(--palette-accent)" stroke-width="1.2" opacity=".30"/>'
+        '<path d="M-10,736 C200,670 392,786 561,724 C730,662 926,776 1132,704" stroke="var(--palette-primary)" stroke-width="1.05" opacity=".24"/>'
+        '<path d="M-10,746 C206,682 398,794 561,736 C724,678 924,784 1132,716" stroke="var(--palette-accent)" stroke-width="0.95" opacity=".22"/>'
+        '<path d="M-10,758 C212,694 404,802 561,748 C718,694 922,792 1132,728" stroke="var(--palette-secondary)" stroke-width="0.85" opacity=".20"/>'
+        '<path d="M-10,30 C210,72 410,6 561,38 C712,70 912,8 1132,42" stroke="var(--palette-accent)" stroke-width="1.0" opacity=".20"/>'
+        '<path d="M-10,40 C215,82 415,16 561,48 C707,80 907,18 1132,52" stroke="var(--palette-secondary)" stroke-width="0.85" opacity=".16"/>'
+        '</g>'
+        '<g class="tech-honeycomb" fill="none" stroke="var(--palette-accent)" stroke-width="1.3" opacity=".28">'
+        '<polygon points="1038,16 1056,6 1074,16 1074,36 1056,46 1038,36" fill="var(--palette-accent)" fill-opacity=".10"/>'
+        '<polygon points="1074,16 1092,6 1110,16 1110,36 1092,46 1074,36"/>'
+        '<polygon points="1002,36 1020,26 1038,36 1038,56 1020,66 1002,56"/>'
+        '<polygon points="1038,36 1056,26 1074,36 1074,56 1056,66 1038,56"/>'
+        '<polygon points="1074,36 1092,26 1110,36 1110,56 1092,66 1074,56" fill="var(--palette-secondary)" fill-opacity=".12"/>'
+        '<polygon points="1020,66 1038,56 1056,66 1056,86 1038,96 1020,86"/>'
+        '<polygon points="1056,66 1074,56 1092,66 1092,86 1074,96 1056,86"/>'
+        '<polygon points="1074,96 1092,86 1110,96 1110,116 1092,126 1074,116" fill="var(--palette-accent)" fill-opacity=".08"/>'
+        '<circle cx="1062" cy="62" r="58" stroke-dasharray="18 7 6 7" stroke-width="1.4" opacity=".68"/>'
+        '<circle cx="1062" cy="62" r="43" stroke="var(--palette-secondary)" stroke-dasharray="3 6" stroke-width="1.1" opacity=".75"/>'
+        '</g>'
+        '<g class="tech-circuit" fill="none" stroke="var(--palette-primary)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" opacity=".24">'
+        '<polyline points="1122,26 1076,26 1056,46 996,46"/>'
+        '<polyline points="1122,74 1086,74 1062,98 1014,98"/>'
+        '<polyline points="1122,118 1094,118 1070,142 1034,142"/>'
+        '<polyline points="0,694 48,694 72,670 124,670"/>'
+        '<polyline points="0,718 36,718 60,694 98,694"/>'
+        '<circle cx="996" cy="46" r="3.2" fill="var(--palette-accent)" stroke="none"/>'
+        '<circle cx="1014" cy="98" r="2.8" fill="var(--palette-secondary)" stroke="none"/>'
+        '<circle cx="1034" cy="142" r="2.6" fill="var(--palette-accent)" stroke="none"/>'
+        '<circle cx="124" cy="670" r="3.2" fill="var(--palette-accent)" stroke="none"/>'
+        '<circle cx="98" cy="694" r="2.6" fill="var(--palette-secondary)" stroke="none"/>'
+        '</g>'
+        '<line x1="44" y1="754" x2="1078" y2="754" stroke="var(--palette-accent)" stroke-width="2" opacity=".55"/>'
+        '</svg>'
+    )
 
 
 def _spread_master_svg(spread_style: str, spread_id: str) -> str:
@@ -1245,6 +1627,7 @@ def _render_slot(
     *,
     use_image: bool,
     visual_motif: str,
+    include_backdrop: bool = True,
 ) -> str:
     eyebrow_text = _clean_eyebrow(data.get("eyebrow"))
     available = {
@@ -1279,10 +1662,12 @@ def _render_slot(
 
     background_image_html = ""
     if available["image"] and design.image_placement == "background":
-        background_image_html = (
-            '<div class="design-block design-block-image slot-bg-image">'
-            f'{_image_markup(image, "slot-image", motif=visual_motif, slot=design.slot)}</div>'
-        )
+        bg_markup = _image_markup(image, "slot-image", motif=visual_motif, slot=design.slot)
+        if bg_markup:
+            background_image_html = (
+                '<div class="design-block design-block-image slot-bg-image">'
+                f'{bg_markup}</div>'
+            )
         order = [block for block in order if block != "image"]
 
     pieces = []
@@ -1290,10 +1675,9 @@ def _render_slot(
         if block == "brand":
             pieces.append(f'<div class="design-block design-block-brand">{_brand()}</div>')
         elif block == "image":
-            pieces.append(
-                '<div class="design-block design-block-image">'
-                f'{_image_markup(image, "slot-image", motif=visual_motif, slot=design.slot)}</div>'
-            )
+            img_markup = _image_markup(image, "slot-image", motif=visual_motif, slot=design.slot)
+            if img_markup:
+                pieces.append(f'<div class="design-block design-block-image">{img_markup}</div>')
         elif block == "eyebrow":
             pieces.append(f'<div class="design-block design-block-eyebrow">{escape(eyebrow_text)}</div>')
         elif block == "preheader":
@@ -1301,13 +1685,22 @@ def _render_slot(
                 f'<div class="design-block design-block-preheader">{escape(_text(data.get("preheader")))}</div>'
             )
         elif block == "heading":
-            pieces.append(
-                f'<h2 class="design-block design-block-heading">{escape(_text(data.get("heading")))}</h2>'
-            )
+            heading_text = _text(data.get("heading"))
+            if design.emphasis != "primary":
+                h_icon = _icon_for_point(heading_text, label=heading_text)
+                pieces.append(
+                    f'<h2 class="design-block design-block-heading">'
+                    f'<span class="heading-with-icon">'
+                    f'<span class="heading-icon-badge">{h_icon}</span>'
+                    f'<span>{escape(heading_text)}</span>'
+                    f'</span></h2>'
+                )
+            else:
+                pieces.append(
+                    f'<h2 class="design-block design-block-heading">{escape(heading_text)}</h2>'
+                )
         elif block == "body":
-            pieces.append(
-                f'<div class="design-block design-block-body">{escape(_text(data.get("body")))}</div>'
-            )
+            pieces.append(_body_markup(_text(data.get("body"))))
         elif block == "key_points":
             pieces.append(
                 _key_points(
@@ -1318,7 +1711,8 @@ def _render_slot(
             )
         elif block == "cta":
             pieces.append(
-                f'<div class="design-block design-block-cta">{escape(_text(data.get("cta")))}</div>'
+                f'<div class="design-block design-block-cta">{escape(_text(data.get("cta")))}'
+                f'<span class="cta-arrow">{ICON_ARROW_RIGHT}</span></div>'
             )
         elif block == "closing":
             pieces.append(
@@ -1345,7 +1739,7 @@ def _render_slot(
             f"image-shape-{design.image_shape}",
         )
     )
-    backdrop_svg = _slot_backdrop_svg(design.background_style, design.slot)
+    backdrop_svg = _slot_backdrop_svg(design.background_style, design.slot) if include_backdrop else ""
     return (
         f'<section class="{classes}" data-slot="{escape(design.slot, quote=True)}" '
         f'style="{_slot_color_style(design)}'
@@ -1376,6 +1770,7 @@ def _render_content(
             images.get(slot),
             use_image=use_image,
             visual_motif=plan.visual_motif,
+            include_backdrop=(format != "leaflet"),
         )
         if format == "brochure":
             rendered.append(
@@ -1402,7 +1797,12 @@ def _render_content(
             f'{"".join(rendered[3:6])}{_spread_master_svg(spread_style, "in")}</section>'
             "</main>"
         )
-    return f'<main class="leaflet-preview">{"".join(rendered)}</main>'
+    return (
+        '<main class="leaflet-preview">'
+        f'<section class="leaflet-spread" aria-label="Leaflet 2 mặt">'
+        f'{_leaflet_spread_backdrop_svg("lf")}{"".join(rendered)}'
+        '</section></main>'
+    )
 
 
 def render_design(
@@ -1414,8 +1814,11 @@ def render_design(
     design_id: str,
     preview_token: str,
 ) -> str:
+    if format == "email":
+        email_html, _ = render_email_html(content, plan, image or {})
+        return email_html
     palette = plan.palette.tokens
-    page_sizes = {"email": "A4 portrait", "brochure": "A4 landscape", "leaflet": "A5 portrait"}
+    page_sizes = {"brochure": "A4 landscape", "leaflet": "A4 landscape"}
     if format not in page_sizes:
         raise ValueError(f"Unsupported design format: {format}")
     page_size = page_sizes[format]

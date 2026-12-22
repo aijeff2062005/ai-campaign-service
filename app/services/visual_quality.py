@@ -3,6 +3,7 @@ from typing import Any
 import httpx
 
 from app.core.config import settings
+from app.core.http_client import get_http_client
 from app.providers.base import ContentProvider
 from app.schemas.design import VisualReviewRequest, VisualReviewResult
 from app.services.prompt_loader import load_visual_review_prompt
@@ -19,18 +20,19 @@ def _strip_toolbar_for_capture(html: str) -> str:
 async def capture_preview(html: str) -> bytes:
     """Render the saved draft as a clean PNG using the same Chromium engine."""
     clean_html = _strip_toolbar_for_capture(html)
-    async with httpx.AsyncClient(timeout=60) as client:
-        response = await client.post(
-            f"{settings.gotenberg_base_url}/forms/chromium/screenshot/html",
-            files={"files": ("index.html", clean_html.encode("utf-8"), "text/html")},
-            data={
-                "format": "png",
-                "width": "1280",
-                "height": "1600",
-                "waitDelay": "1s",
-            },
-        )
-        response.raise_for_status()
+    client = get_http_client()
+    response = await client.post(
+        f"{settings.gotenberg_base_url}/forms/chromium/screenshot/html",
+        files={"files": ("index.html", clean_html.encode("utf-8"), "text/html")},
+        data={
+            "format": "png",
+            "width": "1280",
+            "height": "1600",
+            "waitDelay": "1s",
+        },
+        timeout=60,
+    )
+    response.raise_for_status()
     if not response.content.startswith(b"\x89PNG\r\n\x1a\n"):
         raise ValueError("Chromium screenshot response was not a PNG")
     return response.content

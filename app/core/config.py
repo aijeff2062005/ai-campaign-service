@@ -19,6 +19,11 @@ class Settings:
     unsplash_access_key: str
     curated_assets_dir: str
     image_gen_model: str
+    cf_account_id: str
+    cf_api_token: str
+    cf_image_model: str
+    cf_image_steps: int
+    cloudflare_image_only: bool
     service_api_key: str
     artifact_db_path: str
     gotenberg_base_url: str
@@ -40,6 +45,14 @@ settings = Settings(
     unsplash_access_key=os.getenv("UNSPLASH_ACCESS_KEY", "").strip(),
     curated_assets_dir=os.getenv("CURATED_ASSETS_DIR", "./assets/curated").strip(),
     image_gen_model=os.getenv("IMAGE_GEN_MODEL", "").strip(),
+    cf_account_id=os.getenv("CF_ACCOUNT_ID", "").strip(),
+    cf_api_token=os.getenv("CF_API_TOKEN", "").strip(),
+    cf_image_model=os.getenv("CF_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip(),
+    cf_image_steps=max(1, min(8, int(os.getenv("CF_IMAGE_STEPS", "4")))),
+    cloudflare_image_only=(
+        os.getenv("CLOUDFLARE_IMAGE_ONLY", "false").strip().lower()
+        in {"1", "true", "yes", "on"}
+    ),
     service_api_key=os.getenv("SERVICE_API_KEY", ""),
     artifact_db_path=os.getenv(
         "ARTIFACT_DB_PATH", "./data/ai_campaign_artifacts.sqlite3"

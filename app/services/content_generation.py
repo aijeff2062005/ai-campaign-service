@@ -1,3 +1,4 @@
+import asyncio
 from typing import TypeVar
 from uuid import uuid4
 
@@ -5,8 +6,10 @@ from pydantic import BaseModel, ValidationError
 
 from app.providers.base import ContentProvider
 from app.providers.llm_gate import ProviderResponseError
-from app.services.prompt_loader import load_content_prompt
+from app.schemas.article_content import CHANNEL_CHAR_LIMITS
 from app.services.artifact_store import ArtifactStore
+from app.services.content_audit import audit_content_payload
+from app.services.prompt_loader import load_content_prompt
 
 ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
 
@@ -48,17 +51,41 @@ class ContentGenerationService:
                     "Generated leaflet panels did not match requested template slots"
                 )
 
-        prohibited_terms = [
-            term.casefold().strip()
-            for term in getattr(request, "prohibited_terms", [])
-            if term.strip()
-        ]
-        if prohibited_terms:
-            content_values = validated.model_dump(exclude={"warnings", "provider"})
-            serialized_content = str(content_values).casefold()
-            if any(term in serialized_content for term in prohibited_terms):
-                validated.warnings.append(
-                    "Bản nháp có thể chứa từ/cụm từ bị cấm; cần kiểm tra trước khi dùng."
-                )
-        self.store.save_content(content_id, content_type, validated.model_dump())
+        if content_type == "article":
+            for version in validated.versions:
+                limit = CHANNEL_CHAR_LIMITS.get(version.channel)
+                if limit and len(version.caption) > limit:
+                    validated.warnings.append(
+                        f"Nội dung kênh {version.channel.upper()} dài {len(version.caption)} ký tự, "
+                        f"vượt giới hạn {limit} ký tự."
+                    )
+
+        facts = getattr(request, "facts", {}) or {}
+        prohibited_terms = getattr(request, "prohibited_terms", []) or []
+        content_values = validated.model_dump(
+            exclude={"warnings", "provider", "content_id", "unverified_numbers"}
+        )
+        matched_terms, unverified_numbers = audit_content_payload(
+            content_values,
+            facts,
+            prohibited_terms,
+        )
+        if matched_terms:
+            validated.warnings.append(
+                "Bản nháp có chứa từ/cụm từ bị cấm: "
+                + ", ".join(matched_terms)
+                + "; cần kiểm tra trước khi dùng."
+            )
+        if hasattr(validated, "unverified_numbers"):
+            validated.unverified_numbers = unverified_numbers
+        if unverified_numbers:
+            validated.warnings.append(
+                "Có số liệu chưa đối chiếu được với facts: "
+                + ", ".join(unverified_numbers[:10])
+                + "."
+            )
+
+        await asyncio.to_thread(
+            self.store.save_content, content_id, content_type, validated.model_dump()
+        )
         return validated

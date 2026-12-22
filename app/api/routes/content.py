@@ -7,13 +7,22 @@ from app.core.security import require_service_key
 from app.providers import get_provider
 from app.providers.llm_gate import ProviderConfigurationError, ProviderResponseError
 from app.schemas import (
+    ArticleContentRequest,
+    ArticleContentResponse,
     BrochureContentRequest,
     BrochureContentResponse,
+    ContentAuditRequest,
+    ContentAuditResponse,
     EmailContentRequest,
     EmailContentResponse,
     LeafletContentRequest,
     LeafletContentResponse,
+    PosterContentRequest,
+    PosterContentResponse,
+    VideoContentRequest,
+    VideoContentResponse,
 )
+from app.services.content_audit import audit_content_payload
 from app.services.content_generation import ContentGenerationService
 
 router = APIRouter()
@@ -69,3 +78,70 @@ async def generate_leaflet_content(
     request: LeafletContentRequest,
 ) -> LeafletContentResponse:
     return await _generate("leaflet", request, LeafletContentResponse)
+
+
+@router.post(
+    "/article-content/generate",
+    response_model=ArticleContentResponse,
+    summary="Generate multi-channel social article drafts",
+    dependencies=[Depends(require_service_key)],
+)
+async def generate_article_content(
+    request: ArticleContentRequest,
+) -> ArticleContentResponse:
+    return await _generate("article", request, ArticleContentResponse)
+
+
+@router.post(
+    "/poster-content/generate",
+    response_model=PosterContentResponse,
+    summary="Generate poster copy and visual direction",
+    dependencies=[Depends(require_service_key)],
+)
+async def generate_poster_content(
+    request: PosterContentRequest,
+) -> PosterContentResponse:
+    return await _generate("poster", request, PosterContentResponse)
+
+
+@router.post(
+    "/video-content/generate",
+    response_model=VideoContentResponse,
+    summary="Generate a short-form or long-form video script",
+    dependencies=[Depends(require_service_key)],
+)
+async def generate_video_content(
+    request: VideoContentRequest,
+) -> VideoContentResponse:
+    return await _generate("video", request, VideoContentResponse)
+
+
+@router.post(
+    "/content/audit",
+    response_model=ContentAuditResponse,
+    summary="Audit campaign copy against prohibited terms and verified facts",
+    dependencies=[Depends(require_service_key)],
+)
+async def audit_content(request: ContentAuditRequest) -> ContentAuditResponse:
+    matched_terms, unverified_numbers = audit_content_payload(
+        {"text": request.text},
+        request.facts,
+        request.prohibited_terms,
+    )
+    warnings: list[str] = []
+    if matched_terms:
+        warnings.append(
+            "Nội dung có chứa từ/cụm từ bị cấm: " + ", ".join(matched_terms) + "."
+        )
+    if unverified_numbers:
+        warnings.append(
+            "Có số liệu chưa đối chiếu được với facts: "
+            + ", ".join(unverified_numbers[:10])
+            + "."
+        )
+    return ContentAuditResponse(
+        passed=not matched_terms and not unverified_numbers,
+        matched_prohibited_terms=matched_terms,
+        unverified_numbers=unverified_numbers,
+        warnings=warnings,
+    )

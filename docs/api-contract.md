@@ -68,8 +68,20 @@ The design agent gets the saved content and education-design knowledge. It retur
 ## Preview and PDF
 
 - `GET /v1/designs/{design_id}/preview?token=...` returns `text/html`. The `preview_url` from design generation includes the required random read-only token. Treat it as a shareable secret.
+- `GET /v1/designs/{design_id}/html` returns the raw saved `text/html` (table-based inline CSS for emails). Requires `X-Service-Key` when configured.
 - `GET /v1/designs/{design_id}/pdf` returns a PDF for brochure and leaflet designs, rendered by Gotenberg. This endpoint requires `X-Service-Key` if service auth is enabled.
 - Swagger opens an embedded preview panel after the design-generation call; its response also includes the URL for a separate tab.
+
+## Additional Campaign AI endpoints
+
+- `POST /v1/article-content/generate`: Generates channel-specific drafts for `fb`, `ig`, `tt`, `yt`, `zalo`, `li`, warning if channel character limits are exceeded.
+- `POST /v1/poster-content/generate`: Generates headline, subheadline, bullet points, CTA, and visual direction for a given poster `size`.
+- `POST /v1/video-content/generate`: Generates a structured video script with timed `scenes`, `hook`, `cta`, `caption`, and `hashtags`.
+- `POST /v1/content/audit`: Audits arbitrary text against `prohibited_terms` (Unicode word boundaries) and numeric `facts`.
+- `POST /v1/sentiment/analyze`: Classifies lead feedback into `pos`, `neu`, or `neg` with confidence, keywords, and explanation.
+- `POST /v1/comments/suggest-reply`: Suggests replies to social comments with `intent`, `should_create_lead`, and fact/term auditing.
+
+All content responses also include `unverified_numbers`, and design responses include `contains_ai_media` to support AI-media disclosure compliance.
 
 ## Storage
 

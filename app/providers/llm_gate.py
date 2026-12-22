@@ -1,12 +1,16 @@
-import json
 import base64
+import json
+import re
 from typing import Any
 
 import httpx
 from pydantic import BaseModel
 
 from app.core.config import settings
+from app.core.http_client import get_http_client
 from app.providers.base import ContentProvider
+
+CODE_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*([\s\S]*?)\s*```\s*$", re.IGNORECASE)
 
 
 class ProviderConfigurationError(RuntimeError):
@@ -15,6 +19,35 @@ class ProviderConfigurationError(RuntimeError):
 
 class ProviderResponseError(RuntimeError):
     pass
+
+
+def _parse_json_object(content: str) -> dict[str, Any]:
+    """Parse a JSON object, tolerating markdown code fences or surrounding prose."""
+    stripped = content.strip()
+    try:
+        parsed = json.loads(stripped)
+        if isinstance(parsed, dict):
+            return parsed
+    except ValueError:
+        pass
+
+    fence_match = CODE_FENCE_RE.match(stripped)
+    if fence_match:
+        candidate = fence_match.group(1).strip()
+        try:
+            parsed = json.loads(candidate)
+            if isinstance(parsed, dict):
+                return parsed
+        except ValueError:
+            stripped = candidate
+
+    start = stripped.find("{")
+    end = stripped.rfind("}")
+    if start != -1 and end > start:
+        parsed = json.loads(stripped[start : end + 1])
+        if isinstance(parsed, dict):
+            return parsed
+    raise ValueError("LLM Gate response did not contain a JSON object")
 
 
 class LlmGateProvider(ContentProvider):
@@ -40,7 +73,7 @@ class LlmGateProvider(ContentProvider):
         prompt: str,
         request: BaseModel,
     ) -> dict[str, Any]:
-        payload = {
+        payload: dict[str, Any] = {
             "model": settings.llm_gate_model,
             "temperature": 0.6,
             "messages": [
@@ -54,24 +87,20 @@ class LlmGateProvider(ContentProvider):
         if settings.llm_gate_json_mode:
             payload["response_format"] = {"type": "json_object"}
         try:
-            async with httpx.AsyncClient(
-                timeout=settings.llm_timeout_seconds
-            ) as client:
-                response = await client.post(
-                    f"{settings.llm_gate_base_url}/chat/completions",
-                    json=payload,
-                    headers={
-                        "Authorization": f"Bearer {settings.llm_gate_api_key}"
-                    },
-                )
-                response.raise_for_status()
+            client = get_http_client()
+            response = await client.post(
+                f"{settings.llm_gate_base_url}/chat/completions",
+                json=payload,
+                headers={
+                    "Authorization": f"Bearer {settings.llm_gate_api_key}"
+                },
+                timeout=settings.llm_timeout_seconds,
+            )
+            response.raise_for_status()
             content = response.json()["choices"][0]["message"]["content"]
             if not isinstance(content, str):
                 raise ProviderResponseError("LLM Gate returned no text content")
-            result = json.loads(content)
-            if not isinstance(result, dict):
-                raise ProviderResponseError("LLM Gate returned a JSON value, not an object")
-            return result
+            return _parse_json_object(content)
         except ProviderResponseError:
             raise
         except httpx.TimeoutException as error:
@@ -102,7 +131,7 @@ class LlmGateProvider(ContentProvider):
         if not screenshot:
             raise ProviderResponseError("Visual review received an empty screenshot")
         encoded = base64.b64encode(screenshot).decode("ascii")
-        payload = {
+        payload: dict[str, Any] = {
             "model": settings.llm_gate_model,
             "temperature": 0.0,
             "messages": [
@@ -129,22 +158,18 @@ class LlmGateProvider(ContentProvider):
         if settings.llm_gate_json_mode:
             payload["response_format"] = {"type": "json_object"}
         try:
-            async with httpx.AsyncClient(
-                timeout=settings.llm_timeout_seconds
-            ) as client:
-                response = await client.post(
-                    f"{settings.llm_gate_base_url}/chat/completions",
-                    json=payload,
-                    headers={"Authorization": f"Bearer {settings.llm_gate_api_key}"},
-                )
-                response.raise_for_status()
+            client = get_http_client()
+            response = await client.post(
+                f"{settings.llm_gate_base_url}/chat/completions",
+                json=payload,
+                headers={"Authorization": f"Bearer {settings.llm_gate_api_key}"},
+                timeout=settings.llm_timeout_seconds,
+            )
+            response.raise_for_status()
             content = response.json()["choices"][0]["message"]["content"]
             if not isinstance(content, str):
                 raise ProviderResponseError("LLM Gate returned no visual review text")
-            result = json.loads(content)
-            if not isinstance(result, dict):
-                raise ProviderResponseError("Visual review was not a JSON object")
-            return result
+            return _parse_json_object(content)
         except ProviderResponseError:
             raise
         except httpx.TimeoutException as error:
@@ -161,4 +186,3 @@ class LlmGateProvider(ContentProvider):
             raise ProviderResponseError(
                 "LLM Gate visual review was not valid JSON"
             ) from error
-

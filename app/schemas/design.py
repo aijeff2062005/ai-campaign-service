@@ -11,6 +11,39 @@ class DesignGenerationRequest(BaseModel):
     design_notes: str | None = Field(default=None, max_length=1200)
 
 
+class ImagePromptSpec(BaseModel):
+    slot: str = Field(min_length=1, max_length=40)
+    prompt: str = Field(min_length=8, max_length=500)
+    search_query: str = Field(min_length=3, max_length=120)
+    orientation: Literal["portrait", "landscape", "square"] = "landscape"
+    aspect_ratio: Literal["wide", "landscape", "square", "portrait", "tall"] = "landscape"
+    intended_role: Literal["feature", "background", "supporting"] = "feature"
+
+
+class ImageBriefInput(BaseModel):
+    format: Literal["email", "brochure", "leaflet"]
+    content: dict[str, object]
+    required_slots: list[str]
+    design_notes: str | None = None
+
+
+class ImageBriefPlan(BaseModel):
+    style_direction: str = Field(min_length=5, max_length=400)
+    preferred_background_mode: Literal["vector_style", "photo_background"] = "vector_style"
+    image_prompts: list[ImagePromptSpec] = Field(default_factory=list, max_length=6)
+
+
+class GeneratedImageContext(BaseModel):
+    slot: str
+    prompt_used: str
+    is_ai_generated: bool = False
+    width: int = 0
+    height: int = 0
+    intended_role: Literal["feature", "background", "supporting"] = "feature"
+    dominant_colors: list[str] = Field(default_factory=list, max_length=5)
+    brightness: Literal["dark", "medium", "light", "unknown"] = "unknown"
+
+
 class DesignAgentInput(BaseModel):
     format: Literal["email", "brochure", "leaflet"]
     content: dict[str, object]
@@ -20,6 +53,9 @@ class DesignAgentInput(BaseModel):
     design_notes: str | None = None
     variation_seed: str = Field(default="", max_length=32)
     review_feedback: list[str] = Field(default_factory=list, max_length=8)
+    art_direction_brief: str | None = None
+    preferred_background_mode: Literal["vector_style", "photo_background"] = "vector_style"
+    generated_images: list[GeneratedImageContext] = Field(default_factory=list, max_length=6)
 
 
 class DesignPalette(BaseModel):
@@ -220,5 +256,6 @@ class DesignGenerationResponse(BaseModel):
     visual_motif: str
     design_summary: str
     preview_url: str
+    contains_ai_media: bool = False
     warnings: list[str] = Field(default_factory=list)
     provider: str

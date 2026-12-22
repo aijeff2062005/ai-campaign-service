@@ -16,6 +16,7 @@ class BrochureSection(BaseModel):
 
 class BrochureContentResponse(BaseModel):
     sections: list[BrochureSection] = Field(min_length=1, max_length=8)
+    unverified_numbers: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     provider: str
     content_id: str = Field(min_length=36, max_length=36)

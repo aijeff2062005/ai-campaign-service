@@ -25,6 +25,7 @@ class LeafletContentResponse(BaseModel):
     front: LeafletPanel
     back: LeafletPanel
     cta_label: str | None = Field(default=None, max_length=100)
+    unverified_numbers: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     provider: str
     content_id: str = Field(min_length=36, max_length=36)

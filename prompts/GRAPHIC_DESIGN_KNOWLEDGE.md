@@ -29,3 +29,12 @@ Make a visual system from the message, audience, purpose, and available facts. D
 - Match orientation and crop to the available image frame. Keep the important subject visible and avoid accidental head, hand, or object crops.
 - A stock image is never evidence of a real institution, person, facility, or event. Keep attribution visible.
 - If suitable photography is unavailable, use an abstract, palette driven illustration or graphic treatment that cannot be mistaken for a photograph.
+
+## Image-First Composition & Prompt-Driven Background
+
+- When `generated_images` and `art_direction_brief` are present in the input, those images have **already been created** for the listed slots. Do not invent unrelated image styles.
+- Harmonize `palette.tokens` with `generated_images[].dominant_colors` and `design_notes` while keeping WCAG text/background contrast at least `4.5`.
+- Arrange `image_placement`, `image_shape`, `image_focus_x/y`, and `block_order` intentionally around each generated image and its copy. Respect `generated_images[].brightness`: pair `"dark"` photos with light foreground text (`on_primary`) and strong scrims; pair `"light"` photos with dark text or clean color-blocked panels.
+- If a slot image has `intended_role: "background"` or `preferred_background_mode` is `"photo_background"` on the hero/cover/front slot, set `image_placement: "background"` on that slot.
+- Otherwise render a purposeful `background_style` / `spread_style` matching `design_notes` (for example, warm/formal/youthful university campaigns → `editorial_gradient`, `wave_bottom`, or `ribbon_header` with a warm accent and deep academic primary).
+- Keep `image_queries` aligned with the `generated_images` slots so pre-generated images are reused without extra generation calls.

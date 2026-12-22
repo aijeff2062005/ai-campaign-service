@@ -1,9 +1,11 @@
-import httpx
+import asyncio
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import HTMLResponse
 
 from app.core.config import settings
+from app.core.http_client import get_http_client
 from app.core.security import require_service_key
 from app.providers import get_provider
 from app.providers.llm_gate import ProviderConfigurationError, ProviderResponseError
@@ -79,7 +81,25 @@ async def preview_design(
     token: str = Query(min_length=20, max_length=100),
 ) -> HTMLResponse:
     try:
-        design = store.get_design(design_id, token)
+        design = await asyncio.to_thread(store.get_design, design_id, token)
+    except ArtifactNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    return HTMLResponse(
+        content=design["html"],
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.get(
+    "/designs/{design_id}/html",
+    response_class=HTMLResponse,
+    responses={200: {"content": {"text/html": {}}}},
+    summary="Fetch raw saved HTML for CRM integration or email gateway delivery",
+    dependencies=[Depends(require_service_key)],
+)
+async def download_design_html(design_id: str) -> HTMLResponse:
+    try:
+        design = await asyncio.to_thread(store.get_design_for_pdf, design_id)
     except ArtifactNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     return HTMLResponse(
@@ -97,7 +117,7 @@ async def preview_design(
 )
 async def download_design_pdf(design_id: str) -> Response:
     try:
-        design = store.get_design_for_pdf(design_id)
+        design = await asyncio.to_thread(store.get_design_for_pdf, design_id)
     except ArtifactNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     if design["format"] not in {"brochure", "leaflet"}:
@@ -106,22 +126,23 @@ async def download_design_pdf(design_id: str) -> Response:
             detail="PDF export is currently available for brochure and leaflet designs",
         )
     try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            response = await client.post(
-                f"{settings.gotenberg_base_url}/forms/chromium/convert/html",
-                files={
-                    "files": (
-                        "index.html",
-                        design["html"].encode("utf-8"),
-                        "text/html",
-                    )
-                },
-                data={
-                    "printBackground": "true",
-                    "preferCssPageSize": "true",
-                },
-            )
-            response.raise_for_status()
+        client = get_http_client()
+        response = await client.post(
+            f"{settings.gotenberg_base_url}/forms/chromium/convert/html",
+            files={
+                "files": (
+                    "index.html",
+                    design["html"].encode("utf-8"),
+                    "text/html",
+                )
+            },
+            data={
+                "printBackground": "true",
+                "preferCssPageSize": "true",
+            },
+            timeout=60,
+        )
+        response.raise_for_status()
     except httpx.TimeoutException as error:
         raise HTTPException(status_code=504, detail="PDF renderer timed out") from error
     except httpx.HTTPStatusError as error:
