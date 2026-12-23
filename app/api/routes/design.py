@@ -22,7 +22,12 @@ async def _generate_design(
 ) -> DesignGenerationResponse:
     try:
         service = DesignGenerationService(get_provider(), store)
-        return await service.generate(format, request.content_id, request.design_notes)
+        return await service.generate(
+            format,
+            request.content_id,
+            request.design_notes,
+            style_id=request.style_id,
+        )
     except ArtifactNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except ValueError as error:
@@ -139,6 +144,8 @@ async def download_design_pdf(design_id: str) -> Response:
             data={
                 "printBackground": "true",
                 "preferCssPageSize": "true",
+                "waitDelay": "1s",
+                "emulatedMediaType": "print",
             },
             timeout=60,
         )

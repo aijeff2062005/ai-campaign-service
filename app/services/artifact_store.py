@@ -137,6 +137,59 @@ class ArtifactStore:
             )
         return preview_token
 
+    def list_recent_designs(
+        self,
+        content_id: str,
+        format: str,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        """Return recent parsed plan dicts for the same content_id and format."""
+        safe_limit = max(1, min(int(limit), 20))
+        with self._connection() as connection:
+            rows = connection.execute(
+                """SELECT plan_json
+                   FROM design_drafts
+                   WHERE content_id = ? AND format = ?
+                   ORDER BY created_at DESC, rowid DESC
+                   LIMIT ?""",
+                (content_id, format, safe_limit),
+            ).fetchall()
+        plans: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                parsed = json.loads(row["plan_json"])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(parsed, dict):
+                plans.append(parsed)
+        return plans
+
+    def list_recent_designs_by_format(
+        self,
+        format: str,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        """Return recent parsed plan dicts for the given format across all content_ids."""
+        safe_limit = max(1, min(int(limit), 20))
+        with self._connection() as connection:
+            rows = connection.execute(
+                """SELECT plan_json
+                   FROM design_drafts
+                   WHERE format = ?
+                   ORDER BY created_at DESC, rowid DESC
+                   LIMIT ?""",
+                (format, safe_limit),
+            ).fetchall()
+        plans: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                parsed = json.loads(row["plan_json"])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(parsed, dict):
+                plans.append(parsed)
+        return plans
+
     def get_design(self, design_id: str, preview_token: str) -> dict[str, Any]:
         with self._connection() as connection:
             row = connection.execute(

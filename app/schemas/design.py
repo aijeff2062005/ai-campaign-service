@@ -1,5 +1,5 @@
 import re
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -9,6 +9,7 @@ class DesignGenerationRequest(BaseModel):
 
     content_id: str = Field(min_length=36, max_length=36)
     design_notes: str | None = Field(default=None, max_length=1200)
+    style_id: str | None = Field(default=None, max_length=64)
 
 
 class ImagePromptSpec(BaseModel):
@@ -25,6 +26,9 @@ class ImageBriefInput(BaseModel):
     content: dict[str, object]
     required_slots: list[str]
     design_notes: str | None = None
+    style_id: str | None = Field(default=None, max_length=64)
+    variation_seed: str = Field(default="", max_length=32)
+    previous_image_prompts: list[str] = Field(default_factory=list, max_length=8)
 
 
 class ImageBriefPlan(BaseModel):
@@ -51,11 +55,13 @@ class DesignAgentInput(BaseModel):
     available_components: list[str]
     required_slots: list[str]
     design_notes: str | None = None
+    style_id: str | None = Field(default=None, max_length=64)
     variation_seed: str = Field(default="", max_length=32)
     review_feedback: list[str] = Field(default_factory=list, max_length=8)
     art_direction_brief: str | None = None
     preferred_background_mode: Literal["vector_style", "photo_background"] = "vector_style"
     generated_images: list[GeneratedImageContext] = Field(default_factory=list, max_length=6)
+    previous_designs: list[dict[str, Any]] = Field(default_factory=list, max_length=5)
 
 
 class DesignPalette(BaseModel):
@@ -178,6 +184,7 @@ class DesignPlan(BaseModel):
 
     layout_variant: Literal["editorial", "cards", "hero", "split", "timeline"]
     theme_variant: str = Field(min_length=2, max_length=80)
+    style_id: str | None = Field(default=None, max_length=64)
     visual_motif: Literal["campus", "learning", "technology", "community", "geometric"]
     design_summary: str = Field(min_length=8, max_length=500)
     slot_order: list[str] = Field(min_length=1, max_length=8)
@@ -256,6 +263,7 @@ class DesignGenerationResponse(BaseModel):
     visual_motif: str
     design_summary: str
     preview_url: str
+    style_id: str | None = None
     contains_ai_media: bool = False
     warnings: list[str] = Field(default_factory=list)
     provider: str

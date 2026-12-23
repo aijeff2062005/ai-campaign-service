@@ -1,5 +1,6 @@
 import asyncio
 import secrets
+from typing import Any
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -31,6 +32,12 @@ from app.services.image_search import (
     analyze_data_uri_image,
 )
 from app.services.prompt_loader import load_design_prompt, load_image_brief_prompt
+from app.services.style_library import (
+    choose_default_style_id,
+    get_style_preset,
+    list_style_ids,
+    load_style_notes,
+)
 from app.services.visual_quality import review_preview
 
 
@@ -71,8 +78,20 @@ class DesignGenerationService:
         self.store = store
 
     async def generate(
-        self, format: str, content_id: str, design_notes: str | None
+        self,
+        format: str,
+        content_id: str,
+        design_notes: str | None,
+        style_id: str | None = None,
     ) -> DesignGenerationResponse:
+        normalized_style_id = (
+            style_id.strip().lower()
+            if isinstance(style_id, str) and style_id.strip()
+            else None
+        )
+        if normalized_style_id is not None:
+            load_style_notes(format, normalized_style_id)
+
         stored_format, content = await asyncio.to_thread(self.store.get_content, content_id)
         if stored_format != format:
             raise ValueError(
@@ -81,8 +100,39 @@ class DesignGenerationService:
 
         required_slots = SLOTS[format]
         if format == "brochure":
+            brochure_slot_aliases = {
+                "back_flap": "inside_flap",
+                "flap": "inside_flap",
+                "front_flap": "inside_flap",
+                "inner_flap": "inside_flap",
+                "front_cover": "cover",
+                "back_cover": "back",
+            }
+            raw_sections = content.get("sections", [])
+            raw_slot_set = {
+                str(section.get("slot") or "").strip().lower()
+                for section in raw_sections
+                if isinstance(section, dict)
+            }
+            normalized_sections = []
+            for section in raw_sections:
+                if not isinstance(section, dict):
+                    normalized_sections.append(section)
+                    continue
+                raw_slot = str(section.get("slot") or "").strip().lower()
+                alias_target = brochure_slot_aliases.get(raw_slot)
+                if alias_target and alias_target not in raw_slot_set:
+                    normalized_sections.append({**section, "slot": alias_target})
+                    raw_slot_set.add(alias_target)
+                else:
+                    normalized_sections.append(
+                        {**section, "slot": raw_slot} if raw_slot else section
+                    )
+            content = {**content, "sections": normalized_sections}
             stored_slots = [
-                section.get("slot") for section in content.get("sections", [])
+                section.get("slot")
+                for section in normalized_sections
+                if isinstance(section, dict)
             ]
             if len(stored_slots) != len(required_slots) or set(stored_slots) != set(
                 required_slots
@@ -92,13 +142,50 @@ class DesignGenerationService:
                 )
         review_feedback: list[str] = []
         image_cache: dict[tuple[str, str, str, str], DesignImage | None] = {}
-        brief = await self._plan_image_brief(format, content, required_slots, design_notes)
-        prefetched_images, image_contexts = await self._fetch_brief_images(brief)
+        recent_plans: list[dict[str, Any]] = []
+        list_recent = getattr(self.store, "list_recent_designs", None)
+        if callable(list_recent):
+            recent_plans = await asyncio.to_thread(list_recent, content_id, format, 5)
+        if format == "email" and not recent_plans:
+            list_recent_by_format = getattr(
+                self.store, "list_recent_designs_by_format", None
+            )
+            if callable(list_recent_by_format):
+                recent_plans = await asyncio.to_thread(
+                    list_recent_by_format, format, 5
+                )
+        previous_designs, previous_image_prompts, excluded_image_urls = (
+            self._summarize_recent_designs(recent_plans)
+        )
+        initial_seed = secrets.token_hex(6)
+        if format == "email":
+            brief = ImageBriefPlan(
+                style_direction="Clean HTML-only email with GDU brand logo",
+                preferred_background_mode="vector_style",
+                image_prompts=[],
+            )
+            prefetched_images: dict[str, DesignImage] = {}
+            image_contexts: list[GeneratedImageContext] = []
+        else:
+            brief = await self._plan_image_brief(
+                format,
+                content,
+                required_slots,
+                design_notes,
+                style_id=normalized_style_id,
+                variation_seed=initial_seed,
+                previous_image_prompts=previous_image_prompts,
+            )
+            prefetched_images, image_contexts = await self._fetch_brief_images(
+                brief,
+                excluded_urls=excluded_image_urls,
+            )
         slot_image_cache: dict[str, DesignImage] = dict(prefetched_images)
         final_plan: DesignPlan | None = None
         final_html = ""
         final_images: dict[str, DesignImage] = {}
         for attempt in range(1, settings.design_review_attempts + 1):
+            attempt_seed = initial_seed if attempt == 1 else secrets.token_hex(6)
             agent_input = DesignAgentInput(
                 format=format,
                 content=content,
@@ -106,17 +193,33 @@ class DesignGenerationService:
                 available_components=COMPONENTS,
                 required_slots=required_slots,
                 design_notes=design_notes,
-                variation_seed=secrets.token_hex(6),
+                style_id=normalized_style_id,
+                variation_seed=attempt_seed,
                 review_feedback=review_feedback,
                 art_direction_brief=brief.style_direction,
                 preferred_background_mode=brief.preferred_background_mode,
                 generated_images=image_contexts,
+                previous_designs=previous_designs,
             )
             result = await self.provider.generate_json(
-                f"{format}-design", load_design_prompt(format), agent_input
+                f"{format}-design",
+                load_design_prompt(format, style_id=normalized_style_id),
+                agent_input,
             )
+            recent_style_ids = {
+                str(d["style_id"]).strip().lower()
+                for d in previous_designs
+                if isinstance(d, dict) and d.get("style_id")
+            }
             result, used_fallbacks = self._normalize_plan(
-                result, required_slots, format, content
+                result,
+                required_slots,
+                format,
+                content,
+                requested_style_id=normalized_style_id,
+                design_notes=design_notes,
+                variation_seed=agent_input.variation_seed,
+                recent_style_ids=recent_style_ids,
             )
             try:
                 plan = DesignPlan.model_validate(result)
@@ -152,25 +255,34 @@ class DesignGenerationService:
                     "Một số trường thiết kế thiếu hoặc không hợp lệ đã được thay bằng lựa chọn an toàn."
                 )
 
-            images = await self._search_images(
-                plan,
-                format,
-                cache=image_cache,
-                slot_cache=slot_image_cache,
-            )
-            if len(images) < len(plan.image_queries):
-                plan.warnings.append(
-                    "Một số truy vấn ảnh không có ảnh phù hợp; các vùng đó dùng minh họa đồ họa trừu tượng."
+            if format == "email":
+                images = {}
+            else:
+                images = await self._search_images(
+                    plan,
+                    format,
+                    cache=image_cache,
+                    slot_cache=slot_image_cache,
+                    excluded_urls=excluded_image_urls,
                 )
-                plan.design_summary = (
-                    plan.design_summary[:360].rstrip()
-                    + " Một số vùng dùng minh họa hình học do chưa có ảnh stock đủ liên quan."
-                )
+                if len(images) < len(plan.image_queries):
+                    plan.warnings.append(
+                        "Một số truy vấn ảnh không có ảnh phù hợp; các vùng đó dùng minh họa đồ họa trừu tượng."
+                    )
+                    plan.design_summary = (
+                        plan.design_summary[:360].rstrip()
+                        + " Một số vùng dùng minh họa hình học do chưa có ảnh stock đủ liên quan."
+                    )
 
             design_id = str(uuid4())
             preview_token = secrets.token_urlsafe(24)
             if format == "email":
-                html, email_warnings = render_email_html(content, plan, images)
+                html, email_warnings = render_email_html(
+                    content,
+                    plan,
+                    images,
+                    style_id=normalized_style_id or plan.style_id,
+                )
                 plan.warnings.extend(email_warnings)
             else:
                 html = render_design(
@@ -180,6 +292,7 @@ class DesignGenerationService:
                     image=images,
                     design_id=design_id,
                     preview_token=preview_token,
+                    style_id=normalized_style_id or plan.style_id,
                 )
             final_plan, final_html, final_images = plan, html, images
             try:
@@ -213,12 +326,17 @@ class DesignGenerationService:
         html = final_html
         images = final_images
         contains_ai_media = any(img.is_ai_generated for img in images.values())
+        plan_to_save = plan.model_dump()
+        if format != "email":
+            used_image_history = self._build_used_image_history(images, brief, plan)
+            if used_image_history:
+                plan_to_save["used_image_history"] = used_image_history
         preview_token = await asyncio.to_thread(
             self.store.save_design,
             design_id=design_id,
             content_id=content_id,
             format=format,
-            plan=plan.model_dump(),
+            plan=plan_to_save,
             html=html,
             provider=self.provider.name,
             preview_token=preview_token,
@@ -234,6 +352,7 @@ class DesignGenerationService:
             preview_url=(
                 f"/v1/designs/{design_id}/preview?token={preview_token}"
             ),
+            style_id=normalized_style_id or plan.style_id,
             contains_ai_media=contains_ai_media,
             warnings=plan.warnings,
             provider=self.provider.name,
@@ -271,14 +390,65 @@ class DesignGenerationService:
         required_slots: list[str],
         format: str,
         content: dict[str, object],
+        *,
+        requested_style_id: str | None = None,
+        design_notes: str | None = None,
+        variation_seed: str = "",
+        recent_style_ids: set[str] | None = None,
     ) -> tuple[dict[str, object], bool]:
         """Normalize missing design choices without overriding valid agent plans."""
         normalized = dict(result)
         used_fallbacks = False
 
+        available_styles = set(list_style_ids(format))
+        excluded = {s.strip().lower() for s in (recent_style_ids or set()) if s}
+        if requested_style_id is not None:
+            normalized["style_id"] = requested_style_id
+        else:
+            raw_style = normalized.get("style_id")
+            candidate_style = (
+                raw_style.strip().lower()
+                if isinstance(raw_style, str) and raw_style.strip()
+                else None
+            )
+            has_unused_styles = bool(available_styles - excluded)
+            if (
+                candidate_style in available_styles
+                and (not has_unused_styles or candidate_style not in excluded)
+            ):
+                normalized["style_id"] = candidate_style
+            else:
+                normalized["style_id"] = choose_default_style_id(
+                    format,
+                    content,
+                    design_notes=design_notes,
+                    variation_seed=variation_seed,
+                    excluded_styles=excluded if has_unused_styles else None,
+                )
+
+        style_preset = get_style_preset(
+            format,
+            str(normalized["style_id"]) if normalized.get("style_id") else None,
+        ) or {}
+
         if normalized.get("layout_variant") not in LAYOUTS:
-            normalized["layout_variant"] = "editorial"
+            preset_layout = style_preset.get("layout_variant")
+            normalized["layout_variant"] = (
+                preset_layout if preset_layout in LAYOUTS else "editorial"
+            )
             used_fallbacks = True
+        if format == "brochure" and normalized.get("spread_style") not in {
+            "auto",
+            "organic_wave",
+            "diagonal_ribbon",
+            "horizontal_band",
+            "playful_circle",
+            "tech_grid",
+            "editorial_clean",
+        }:
+            preset_spread = style_preset.get("spread_style")
+            if preset_spread:
+                normalized["spread_style"] = preset_spread
         if normalized.get("visual_motif") not in {
             "campus", "learning", "technology", "community", "geometric"
         }:
@@ -327,8 +497,8 @@ class DesignGenerationService:
         for field, default in (
             ("typography", DesignTypography().model_dump()),
             ("spacing", "balanced"),
-            ("shape_language", "soft"),
-            ("decorative_language", "none"),
+            ("shape_language", style_preset.get("shape_language", "soft")),
+            ("decorative_language", style_preset.get("decorative_language", "none")),
             ("art_direction", ""),
         ):
             try:
@@ -393,7 +563,9 @@ class DesignGenerationService:
                     continue
                 valid_image_queries.append(parsed_query.model_dump())
                 seen_image_slots.add(parsed_query.slot)
-        if not valid_image_queries:
+        if format == "email":
+            valid_image_queries = []
+        elif not valid_image_queries:
             requested_query = normalized.get("image_query")
             if not isinstance(requested_query, str) or len(requested_query.strip()) < 3:
                 requested_query = DesignGenerationService._fallback_image_query(
@@ -449,8 +621,19 @@ class DesignGenerationService:
                     else ["eyebrow", "heading", "body", "key_points", "closing"]
                 ),
                 density="balanced",
-                image_placement="none",
+                image_placement=(
+                    style_preset.get("image_placement", "none")
+                    if is_lead_slot and slot in requested_image_slots
+                    else "none"
+                ),
                 emphasis="primary" if is_lead_slot else "supporting",
+                background_style=style_preset.get("background_style", "solid"),
+                image_shape=style_preset.get("image_shape", "soft"),
+                information_style=(
+                    style_preset.get("information_style", "plain")
+                    if not is_lead_slot
+                    else "plain"
+                ),
             ).model_dump()
             clean_candidate = {**defaults, **candidate} if isinstance(candidate, dict) else defaults
             try:
@@ -512,6 +695,9 @@ class DesignGenerationService:
             )
             slot_designs.append(parsed.model_dump())
         normalized["slot_designs"] = slot_designs
+        if format == "email":
+            normalized["image_queries"] = []
+            return normalized, used_fallbacks
         # A planned image placement must have its own query. Derive a narrow query
         # from that slot's approved copy when the planner omitted one.
         query_by_slot = {item["slot"]: item for item in valid_image_queries}
@@ -589,12 +775,95 @@ class DesignGenerationService:
                 adjusted = True
         return DesignPalette(tokens=tokens), adjusted or tokens != original_tokens
 
+    @staticmethod
+    def _summarize_recent_designs(
+        recent_plans: list[dict[str, Any]],
+    ) -> tuple[list[dict[str, Any]], list[str], set[str]]:
+        """Extract compact previous design summaries, image prompts, and excluded URLs."""
+        previous_designs: list[dict[str, Any]] = []
+        previous_prompts: list[str] = []
+        seen_prompts: set[str] = set()
+        excluded_urls: set[str] = set()
+
+        for saved_plan in recent_plans[:5]:
+            palette_tokens = (
+                saved_plan.get("palette", {}).get("tokens", {})
+                if isinstance(saved_plan.get("palette"), dict)
+                else {}
+            )
+            slot_compositions = {
+                str(slot.get("slot")): str(slot.get("composition"))
+                for slot in saved_plan.get("slot_designs", [])
+                if isinstance(slot, dict) and slot.get("slot") and slot.get("composition")
+            }
+            previous_designs.append(
+                {
+                    "style_id": saved_plan.get("style_id"),
+                    "layout_variant": saved_plan.get("layout_variant"),
+                    "theme_variant": saved_plan.get("theme_variant"),
+                    "primary_color": palette_tokens.get("primary") if isinstance(palette_tokens, dict) else None,
+                    "slot_compositions": slot_compositions,
+                }
+            )
+
+            history = saved_plan.get("used_image_history")
+            if isinstance(history, list):
+                for entry in history:
+                    if not isinstance(entry, dict):
+                        continue
+                    prompt_val = str(entry.get("prompt") or "").strip()
+                    if prompt_val and prompt_val not in seen_prompts and len(previous_prompts) < 6:
+                        seen_prompts.add(prompt_val)
+                        previous_prompts.append(prompt_val[:200])
+                    photo_url = str(entry.get("photo_url") or "").strip()
+                    if photo_url and photo_url != "#" and not photo_url.startswith("data:"):
+                        excluded_urls.add(photo_url)
+
+            queries = saved_plan.get("image_queries")
+            if isinstance(queries, list):
+                for q in queries:
+                    if not isinstance(q, dict):
+                        continue
+                    q_text = str(q.get("query") or "").strip()
+                    if q_text and q_text not in seen_prompts and len(previous_prompts) < 6:
+                        seen_prompts.add(q_text)
+                        previous_prompts.append(q_text[:200])
+
+        return previous_designs, previous_prompts, excluded_urls
+
+    @staticmethod
+    def _build_used_image_history(
+        images: dict[str, DesignImage],
+        brief: ImageBriefPlan,
+        plan: DesignPlan,
+    ) -> list[dict[str, str]]:
+        """Build lightweight history entries without storing base64 image blobs."""
+        brief_prompt_by_slot = {spec.slot: spec.prompt for spec in brief.image_prompts}
+        query_by_slot = {item.slot: item.query for item in plan.image_queries}
+        history: list[dict[str, str]] = []
+        for slot, img in images.items():
+            prompt_text = brief_prompt_by_slot.get(slot) or query_by_slot.get(slot) or ""
+            photo_url = img.photo_url if img.photo_url and img.photo_url != "#" else ""
+            if not photo_url and img.url and not img.url.startswith("data:"):
+                photo_url = img.url
+            history.append(
+                {
+                    "slot": slot,
+                    "prompt": prompt_text[:200],
+                    "photo_url": photo_url,
+                }
+            )
+        return history
+
     async def _plan_image_brief(
         self,
         format: str,
         content: dict[str, object],
         required_slots: list[str],
         design_notes: str | None,
+        style_id: str | None = None,
+        variation_seed: str = "",
+        previous_image_prompts: list[str] | None = None,
     ) -> ImageBriefPlan:
         """Stage 1: derive style direction and per-slot image prompts before layout."""
         fallback_slots = required_slots[: (2 if format == "leaflet" else min(3, len(required_slots)))]
@@ -639,6 +908,9 @@ class DesignGenerationService:
                 content=content,
                 required_slots=required_slots,
                 design_notes=design_notes,
+                style_id=style_id,
+                variation_seed=variation_seed,
+                previous_image_prompts=(previous_image_prompts or [])[:6],
             )
             raw = await self.provider.generate_json(
                 f"{format}-image-brief", load_image_brief_prompt(), brief_input
@@ -665,6 +937,8 @@ class DesignGenerationService:
     async def _fetch_brief_images(
         self,
         brief: ImageBriefPlan,
+        *,
+        excluded_urls: set[str] | None = None,
     ) -> tuple[dict[str, DesignImage], list[GeneratedImageContext]]:
         """Stage 2: generate/fetch images in parallel and inspect dominant colors & brightness."""
         if not brief.image_prompts:
@@ -677,6 +951,7 @@ class DesignGenerationService:
                     orientation=spec.orientation,
                     aspect_ratio=spec.aspect_ratio,
                     generation_prompt=spec.prompt,
+                    excluded_urls=excluded_urls,
                 )
                 for spec in brief.image_prompts
             ),
@@ -710,6 +985,7 @@ class DesignGenerationService:
         *,
         cache: dict[tuple[str, str, str, str], DesignImage | None] | None = None,
         slot_cache: dict[str, DesignImage] | None = None,
+        excluded_urls: set[str] | None = None,
     ) -> dict[str, DesignImage]:
         query_specs = plan.image_queries
         if not query_specs:
@@ -734,6 +1010,7 @@ class DesignGenerationService:
                         item.query,
                         orientation=item.orientation,
                         aspect_ratio=item.aspect_ratio,
+                        excluded_urls=excluded_urls,
                     )
                     for item in to_fetch
                 ),

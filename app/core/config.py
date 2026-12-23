@@ -19,6 +19,10 @@ class Settings:
     unsplash_access_key: str
     curated_assets_dir: str
     image_gen_model: str
+    image_llm_base_url: str
+    image_llm_api_key: str
+    image_image_model: str
+    image_generation_timeout_sec: float
     cf_account_id: str
     cf_api_token: str
     cf_image_model: str
@@ -45,6 +49,12 @@ settings = Settings(
     unsplash_access_key=os.getenv("UNSPLASH_ACCESS_KEY", "").strip(),
     curated_assets_dir=os.getenv("CURATED_ASSETS_DIR", "./assets/curated").strip(),
     image_gen_model=os.getenv("IMAGE_GEN_MODEL", "").strip(),
+    image_llm_base_url=os.getenv("IMAGE_LLM_BASE_URL", "").strip().rstrip("/"),
+    image_llm_api_key=os.getenv("IMAGE_LLM_API_KEY", "").strip(),
+    image_image_model=os.getenv("IMAGE_IMAGE_MODEL", "").strip(),
+    image_generation_timeout_sec=max(
+        5.0, float(os.getenv("IMAGE_GENERATION_TIMEOUT_SEC", "300"))
+    ),
     cf_account_id=os.getenv("CF_ACCOUNT_ID", "").strip(),
     cf_api_token=os.getenv("CF_API_TOKEN", "").strip(),
     cf_image_model=os.getenv("CF_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip(),

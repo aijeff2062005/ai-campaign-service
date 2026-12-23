@@ -62,8 +62,11 @@ def load_engagement_prompt(task: str) -> str:
     return prompt
 
 
+from app.services.style_library import STYLE_LIBRARY_DIR, build_style_reference_block
+
+
 @lru_cache(maxsize=3)
-def load_design_prompt(format: str) -> str:
+def _load_base_design_prompt(format: str) -> str:
     filename = DESIGN_PROMPT_FILES.get(format)
     format_knowledge = FORMAT_DESIGN_KNOWLEDGE_FILES.get(format)
     if filename is None or format_knowledge is None:
@@ -82,6 +85,16 @@ def load_design_prompt(format: str) -> str:
             raise RuntimeError(f"Design knowledge file is empty: {prompt_path}")
         prompts.append(prompt)
     return "\n\n".join(prompts)
+
+
+def load_design_prompt(format: str, style_id: str | None = None) -> str:
+    base_prompt = _load_base_design_prompt(format)
+    if style_id is None and not STYLE_LIBRARY_DIR.is_dir():
+        return base_prompt
+    style_block = build_style_reference_block(format, style_id)
+    if not style_block:
+        return base_prompt
+    return f"{base_prompt}\n\n{style_block}"
 
 
 @lru_cache(maxsize=1)

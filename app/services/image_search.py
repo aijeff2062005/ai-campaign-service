@@ -7,7 +7,7 @@ import math
 import mimetypes
 from pathlib import Path
 import re
-from typing import Literal
+from typing import Any, Literal
 import unicodedata
 from urllib.parse import urlencode
 
@@ -135,15 +135,23 @@ class UnsplashImageSearch:
         return " ".join(dict.fromkeys(terms))[:120] or "university students learning"
 
     @staticmethod
-    def _search_curated_assets(search_query: str) -> DesignImage | None:
+    def _search_curated_assets(
+        search_query: str,
+        *,
+        excluded_urls: set[str] | None = None,
+    ) -> DesignImage | None:
         """Prefer approved local institution photos in CURATED_ASSETS_DIR when present."""
         assets_dir = Path(settings.curated_assets_dir)
         if not assets_dir.is_dir():
             return None
+        excluded = excluded_urls or set()
         query_terms = set(re.findall(r"[a-z0-9]{2,}", search_query.lower()))
         best: tuple[float, Path] | None = None
-        for path in assets_dir.iterdir():
+        for path in sorted(assets_dir.iterdir()):
             if not path.is_file() or path.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}:
+                continue
+            curated_id = f"curated:{path.name}"
+            if curated_id in excluded or path.name in excluded:
                 continue
             name_terms = set(re.findall(r"[a-z0-9]{2,}", path.stem.lower()))
             overlap = len(query_terms & name_terms)
@@ -159,9 +167,55 @@ class UnsplashImageSearch:
             url=f"data:{mime or 'image/jpeg'};base64,{encoded}",
             photographer="GDU",
             photographer_url="#",
-            photo_url="#",
+            photo_url=f"curated:{chosen.name}",
             relevance=1.0,
         )
+
+    @staticmethod
+    def _extract_image_from_chat_completion(payload: dict[str, Any]) -> str | None:
+        choices = payload.get("choices")
+        if not isinstance(choices, list) or not choices:
+            return None
+        message = choices[0].get("message") if isinstance(choices[0], dict) else None
+        if not isinstance(message, dict):
+            return None
+        images = message.get("images")
+        if isinstance(images, list):
+            for entry in images:
+                if not isinstance(entry, dict):
+                    continue
+                image_url = entry.get("image_url")
+                if isinstance(image_url, dict) and image_url.get("url"):
+                    return str(image_url["url"])
+                if isinstance(image_url, str) and image_url:
+                    return image_url
+                if entry.get("b64_json"):
+                    raw_b64 = str(entry["b64_json"])
+                    return (
+                        raw_b64
+                        if raw_b64.startswith("data:image/")
+                        else f"data:image/png;base64,{raw_b64}"
+                    )
+        content = message.get("content")
+        if isinstance(content, str) and content:
+            match = re.search(r"data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+", content)
+            if match:
+                return match.group(0)
+        if isinstance(content, list):
+            for part in content:
+                if not isinstance(part, dict):
+                    continue
+                image_url = part.get("image_url")
+                if isinstance(image_url, dict) and image_url.get("url"):
+                    return str(image_url["url"])
+                if isinstance(part.get("text"), str):
+                    match = re.search(
+                        r"data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+",
+                        part["text"],
+                    )
+                    if match:
+                        return match.group(0)
+        return None
 
     @staticmethod
     async def _generate_ai_image(
@@ -170,33 +224,54 @@ class UnsplashImageSearch:
         orientation: str,
         generation_prompt: str | None = None,
     ) -> DesignImage | None:
-        """Optional AI image generation via LLM Gate /images/generations when IMAGE_GEN_MODEL is set."""
-        if not (settings.image_gen_model and settings.llm_gate_base_url and settings.llm_gate_api_key):
+        """AI image generation via LiteLLM / Gemini (supports IMAGE_LLM_* and legacy IMAGE_GEN_MODEL)."""
+        model = settings.image_image_model or settings.image_gen_model
+        raw_base = (settings.image_llm_base_url or settings.llm_gate_base_url).rstrip("/")
+        api_key = settings.image_llm_api_key or settings.llm_gate_api_key
+        timeout = settings.image_generation_timeout_sec
+        if not (model and raw_base and api_key):
             return None
-        size = "1024x1024" if orientation == "square" else ("1024x1536" if orientation == "portrait" else "1536x1024")
+        api_base = raw_base if raw_base.endswith("/v1") else f"{raw_base}/v1"
+        headers = {"Authorization": f"Bearer {api_key}"}
+        size = (
+            "1024x1024"
+            if orientation == "square"
+            else ("1024x1536" if orientation == "portrait" else "1536x1024")
+        )
+        width, height = (int(part) for part in size.split("x", 1))
         prompt = _build_generation_prompt(search_query, generation_prompt)
+        client = get_http_client()
+
+        # Primary: OpenAI/LiteLLM /v1/images/generations
         try:
-            client = get_http_client()
             response = await client.post(
-                f"{settings.llm_gate_base_url}/images/generations",
+                f"{api_base}/images/generations",
                 json={
-                    "model": settings.image_gen_model,
+                    "model": model,
                     "prompt": prompt,
                     "n": 1,
                     "size": size,
                     "response_format": "b64_json",
                 },
-                headers={"Authorization": f"Bearer {settings.llm_gate_api_key}"},
-                timeout=35,
+                headers=headers,
+                timeout=timeout,
             )
             response.raise_for_status()
             data = (response.json().get("data") or [{}])[0]
             if data.get("b64_json"):
+                raw_b64 = str(data["b64_json"])
+                url = (
+                    raw_b64
+                    if raw_b64.startswith("data:image/")
+                    else f"data:image/png;base64,{raw_b64}"
+                )
                 return DesignImage(
-                    url=f"data:image/png;base64,{data['b64_json']}",
+                    url=url,
                     photographer="AI Illustration",
                     photographer_url="#",
                     photo_url="#",
+                    width=width,
+                    height=height,
                     relevance=0.95,
                     is_ai_generated=True,
                 )
@@ -206,11 +281,70 @@ class UnsplashImageSearch:
                     photographer="AI Illustration",
                     photographer_url="#",
                     photo_url="#",
+                    width=width,
+                    height=height,
                     relevance=0.95,
                     is_ai_generated=True,
                 )
-        except (httpx.HTTPError, ValueError, KeyError, IndexError):
-            return None
+            logger.warning(
+                "AI /images/generations returned no image for model=%s", model
+            )
+        except httpx.HTTPStatusError as exc:
+            logger.warning(
+                "AI /images/generations HTTP %s for model=%s: %s",
+                exc.response.status_code,
+                model,
+                (exc.response.text or "")[:200],
+            )
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
+            logger.warning(
+                "AI /images/generations error for model=%s: %s", model, exc
+            )
+
+        # Fallback: Gemini multimodal image models via LiteLLM /v1/chat/completions
+        try:
+            chat_response = await client.post(
+                f"{api_base}/chat/completions",
+                json={
+                    "model": model,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "modalities": ["image", "text"],
+                },
+                headers=headers,
+                timeout=timeout,
+            )
+            chat_response.raise_for_status()
+            payload = chat_response.json()
+            extracted_url = (
+                UnsplashImageSearch._extract_image_from_chat_completion(payload)
+                if isinstance(payload, dict)
+                else None
+            )
+            if extracted_url:
+                return DesignImage(
+                    url=extracted_url,
+                    photographer="AI Illustration",
+                    photographer_url="#",
+                    photo_url="#",
+                    width=width,
+                    height=height,
+                    relevance=0.95,
+                    is_ai_generated=True,
+                )
+            logger.warning(
+                "AI /chat/completions returned no image for model=%s", model
+            )
+        except httpx.HTTPStatusError as exc:
+            logger.warning(
+                "AI /chat/completions HTTP %s for model=%s: %s",
+                exc.response.status_code,
+                model,
+                (exc.response.text or "")[:200],
+            )
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
+            logger.warning(
+                "AI /chat/completions error for model=%s: %s", model, exc
+            )
         return None
 
     @staticmethod
@@ -308,17 +442,19 @@ class UnsplashImageSearch:
         orientation: str,
         aspect_ratio: str,
         generation_prompt: str | None = None,
+        excluded_urls: set[str] | None = None,
     ) -> DesignImage | None:
         if not query.strip() and not (generation_prompt and generation_prompt.strip()):
             return None
 
+        excluded = excluded_urls or set()
         search_query = self._normalize_query(query or (generation_prompt or ""))
         if settings.cloudflare_image_only:
             return await self._generate_cloudflare_image(
                 search_query, generation_prompt=generation_prompt
             )
 
-        curated = self._search_curated_assets(search_query)
+        curated = self._search_curated_assets(search_query, excluded_urls=excluded)
         if curated is not None:
             return curated
 
@@ -379,6 +515,8 @@ class UnsplashImageSearch:
                 width = photo.get("width") or 0
                 height = photo.get("height") or 0
                 if not all((urls.get("regular"), user.get("name"), user_url, photo_url)):
+                    continue
+                if photo_url in excluded or urls["regular"] in excluded:
                     continue
                 metadata = " ".join(
                     [

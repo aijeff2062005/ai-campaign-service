@@ -7,6 +7,7 @@ WORKDIR /service
 COPY pyproject.toml README.md ./
 COPY app ./app
 COPY prompts ./prompts
+COPY style-library ./style-library
 RUN python -m pip install --no-cache-dir .
 
 EXPOSE 8000

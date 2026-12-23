@@ -6,12 +6,12 @@ class CampaignContentRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    purpose: str = Field(min_length=2, max_length=160, examples=["Open Day"])
+    purpose: str = Field(min_length=2, max_length=500, examples=["Open Day"])
     audience: str = Field(
-        min_length=2, max_length=160, examples=["Học sinh lớp 12"]
+        min_length=2, max_length=500, examples=["Học sinh lớp 12"]
     )
     tone: str = Field(default="Trang trọng", min_length=2, max_length=80)
-    industry: str | None = Field(default=None, max_length=160)
+    industry: str | None = Field(default=None, max_length=500)
     emphasis: str | None = Field(default=None, max_length=1000)
     facts: dict[str, str] = Field(default_factory=dict, max_length=30)
     prohibited_terms: list[str] = Field(default_factory=list, max_length=100)

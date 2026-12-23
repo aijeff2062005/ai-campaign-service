@@ -161,15 +161,11 @@ class DesignCachingAndAiFlagTests(unittest.TestCase):
             cid = "33333333-3333-3333-3333-333333333333"
             store.save_content(
                 cid,
-                "email",
+                "leaflet",
                 {
-                    "subject_options": ["S1", "S2"],
-                    "preheader": "P",
-                    "heading": "H",
-                    "body": "B",
-                    "key_points": [],
+                    "front": {"heading": "H", "body": "B"},
+                    "back": {"heading": "H2", "body": "B2"},
                     "cta_label": "Go",
-                    "closing": "Bye",
                 },
             )
             provider = MockProvider()
@@ -195,10 +191,129 @@ class DesignCachingAndAiFlagTests(unittest.TestCase):
                 patch.object(config, "settings", config.Settings(**{**config.settings.__dict__, "design_review_attempts": 2})),
                 patch("app.services.design_generation.settings", config.Settings(**{**config.settings.__dict__, "design_review_attempts": 2})),
             ):
-                response = asyncio.run(service.generate("email", cid, "note"))
-            # MockProvider produces 3 email image queries; even with 2 attempts each must be fetched once.
-            self.assertEqual(search_mock.await_count, 3)
+                response = asyncio.run(service.generate("leaflet", cid, "note"))
+            # MockProvider produces 2 leaflet image queries; even with 2 attempts each must be fetched once.
+            self.assertEqual(search_mock.await_count, 2)
             self.assertTrue(response.contains_ai_media)
+
+    def test_email_skips_automatic_image_generation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ArtifactStore(str(Path(tmp) / "email_no_img.sqlite3"))
+            cid = "44444444-4444-4444-4444-444444444444"
+            store.save_content(
+                cid,
+                "email",
+                {
+                    "subject_options": ["S1", "S2"],
+                    "preheader": "P",
+                    "heading": "H",
+                    "body": "B",
+                    "key_points": [],
+                    "cta_label": "Go",
+                    "closing": "Bye",
+                },
+            )
+            service = DesignGenerationService(MockProvider(), store)
+            search_mock = AsyncMock(return_value=None)
+            with (
+                patch("app.services.design_generation.UnsplashImageSearch.search", search_mock),
+                patch("app.services.design_generation.review_preview", return_value=type("R", (), {"passed": True, "score": 9, "issues": [], "recommendations": []})()),
+            ):
+                response = asyncio.run(service.generate("email", cid, "note"))
+            self.assertEqual(search_mock.await_count, 0)
+            self.assertFalse(response.contains_ai_media)
+
+    def test_email_rotates_style_across_repeated_generations_without_style_id(self):
+        from app.services.email_renderer import SUPPORTED_EMAIL_STYLES
+
+        captured_inputs = []
+
+        class FixedEmailStyleProvider(MockProvider):
+            async def generate_json(self, task, prompt, payload):
+                captured_inputs.append(payload)
+                plan = await super().generate_json(task, prompt, payload)
+                if task == "email-design":
+                    plan["style_id"] = "promo-inverted-pyramid"
+                return plan
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ArtifactStore(str(Path(tmp) / "email_rotate.sqlite3"))
+            cid = "44444444-4444-4444-4444-555555555555"
+            store.save_content(
+                cid,
+                "email",
+                {
+                    "subject_options": ["S1", "S2"],
+                    "preheader": "P",
+                    "heading": "H",
+                    "body": "B",
+                    "key_points": ["K1"],
+                    "cta_label": "Go",
+                    "closing": "Bye",
+                },
+            )
+            service = DesignGenerationService(FixedEmailStyleProvider(), store)
+            pass_review = type(
+                "R", (), {"passed": True, "score": 9, "issues": [], "recommendations": []}
+            )()
+            with patch(
+                "app.services.design_generation.review_preview",
+                return_value=pass_review,
+            ):
+                first = asyncio.run(service.generate("email", cid, "note"))
+                second = asyncio.run(service.generate("email", cid, "note"))
+
+            self.assertEqual(first.style_id, "promo-inverted-pyramid")
+            self.assertEqual(captured_inputs[0].previous_designs, [])
+            self.assertEqual(len(captured_inputs[1].previous_designs), 1)
+            self.assertEqual(
+                captured_inputs[1].previous_designs[0]["style_id"],
+                "promo-inverted-pyramid",
+            )
+            self.assertIn(second.style_id, SUPPORTED_EMAIL_STYLES)
+            self.assertNotEqual(second.style_id, first.style_id)
+
+    def test_email_rotates_all_six_styles_across_new_content_ids(self):
+        from app.services.email_renderer import SUPPORTED_EMAIL_STYLES
+
+        class FixedEmailStyleProvider(MockProvider):
+            async def generate_json(self, task, prompt, payload):
+                plan = await super().generate_json(task, prompt, payload)
+                if task == "email-design":
+                    plan["style_id"] = "promo-inverted-pyramid"
+                return plan
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ArtifactStore(str(Path(tmp) / "email_rotate_all6.sqlite3"))
+            service = DesignGenerationService(FixedEmailStyleProvider(), store)
+            pass_review = type(
+                "R", (), {"passed": True, "score": 9, "issues": [], "recommendations": []}
+            )()
+            chosen_styles: list[str] = []
+            with patch(
+                "app.services.design_generation.review_preview",
+                return_value=pass_review,
+            ):
+                for idx in range(6):
+                    cid = f"55555555-5555-5555-5555-55555555555{idx}"
+                    store.save_content(
+                        cid,
+                        "email",
+                        {
+                            "subject_options": ["Ưu đãi học bổng hạn chót", "Đăng ký ngay"],
+                            "preheader": "Cơ hội học bổng sớm",
+                            "heading": "Ưu đãi học bổng tuyển sinh",
+                            "body": "Nhận học bổng trước hạn chót đăng ký.",
+                            "key_points": ["Học bổng lên đến 50%"],
+                            "cta_label": "Đăng ký ngay",
+                            "closing": "Trân trọng.",
+                        },
+                    )
+                    res = asyncio.run(service.generate("email", cid, "note"))
+                    chosen_styles.append(res.style_id)
+
+            self.assertEqual(len(set(chosen_styles)), 6)
+            self.assertEqual(set(chosen_styles), set(SUPPORTED_EMAIL_STYLES))
 
 
 class ApiEndpointsTests(unittest.TestCase):
@@ -517,7 +632,7 @@ class CloudflareImageGenerationTests(unittest.TestCase):
         from app.services.design_renderer import _image_markup
 
         fake_settings = replace(config.settings, cloudflare_image_only=True)
-        with patch("app.services.design_renderer.settings", fake_settings):
+        with patch("app.services.renderer.html_builder.settings", fake_settings):
             html = _image_markup(None, "hero", motif="campus", slot="cover")
 
         self.assertEqual(html, "")
@@ -616,7 +731,14 @@ class ImageFirstPipelineTests(unittest.TestCase):
                     captured_design_inputs.append(request)
                 return await super().generate_json(content_type, prompt, request)
 
-        async def fake_search(query, *, orientation, aspect_ratio, generation_prompt=None):
+        async def fake_search(
+            query,
+            *,
+            orientation,
+            aspect_ratio,
+            generation_prompt=None,
+            excluded_urls=None,
+        ):
             events.append(f"img:{generation_prompt or query}")
             return DesignImage(
                 url=dark_uri,
@@ -702,7 +824,7 @@ class ImageFirstPipelineTests(unittest.TestCase):
             "back": {"heading": "Thông tin", "body": "Ngày 20/02/2027"},
         }
         fake_settings = replace(config.settings, cloudflare_image_only=True)
-        with patch("app.services.design_renderer.settings", fake_settings):
+        with patch("app.services.renderer.html_builder.settings", fake_settings):
             html = render_design(
                 "leaflet",
                 content,

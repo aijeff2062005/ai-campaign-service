@@ -16,3 +16,5 @@ Each item in `image_prompts` must include:
 - `orientation`: `"portrait"`, `"landscape"`, or `"square"`.
 - `aspect_ratio`: `"wide"`, `"landscape"`, `"square"`, `"portrait"`, or `"tall"`.
 - `intended_role`: `"feature"`, `"background"`, or `"supporting"`.
+
+**Variation across renders:** Use `variation_seed` to bring fresh photography direction on every render. If `previous_image_prompts` is non-empty, you MUST choose a distinctly different camera angle, setting/scene, subject composition, or lighting mood from all listed previous prompts so repeated renders of the same campaign never reuse visually identical imagery.
